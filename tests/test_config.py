@@ -1,15 +1,15 @@
 """Unit tests for configuration invariants."""
 
-import pytest
 from dataclasses import FrozenInstanceError
-from pathlib import Path
+
+import pytest
 
 from src.config import (
-    PipelineConfig,
-    IngestionConfig,
-    IndexingConfig,
-    RetrievalConfig,
     GenerationConfig,
+    IndexingConfig,
+    IngestionConfig,
+    PipelineConfig,
+    RetrievalConfig,
 )
 
 
