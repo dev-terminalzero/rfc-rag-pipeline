@@ -1,0 +1,42 @@
+[
+  {
+    "id": "eval-001",
+    "question": "How does TLS 1.3 achieve forward secrecy in key exchange?",
+    "ground_truth": "TLS 1.3 achieves forward secrecy by requiring ephemeral Diffie-Hellman key exchange (ECDHE or DHE) for every handshake, removing static RSA key transport.",
+    "expected_rfc": 8446,
+    "expected_sections": ["1.2", "2", "4.1.2"],
+    "keywords": ["ephemeral", "Diffie-Hellman", "ECDHE", "DHE", "forward secrecy", "RSA"]
+  },
+  {
+    "id": "eval-002",
+    "question": "What is the structure and purpose of the ClientHello message in TLS 1.3?",
+    "ground_truth": "The ClientHello message initiates the handshake and contains protocol version, random bytes, session ID, supported cipher suites, and extensions including key shares.",
+    "expected_rfc": 8446,
+    "expected_sections": ["4.1.2"],
+    "keywords": ["ClientHello", "cipher_suites", "random", "key_share", "extensions"]
+  },
+  {
+    "id": "eval-003",
+    "question": "Which HTTP methods are defined as idempotent and safe according to RFC 9110?",
+    "ground_truth": "GET, HEAD, OPTIONS, and TRACE are safe and idempotent. PUT and DELETE are idempotent but not safe. POST and PATCH are neither safe nor idempotent.",
+    "expected_rfc": 9110,
+    "expected_sections": ["9.2.1", "9.2.2", "9.3"],
+    "keywords": ["safe", "idempotent", "GET", "HEAD", "PUT", "DELETE", "POST"]
+  },
+  {
+    "id": "eval-004",
+    "question": "What is the 0-RTT Early Data feature in TLS 1.3 and what security trade-off does it introduce?",
+    "ground_truth": "0-RTT allows clients to send application data on the first flight using pre-shared keys (PSK), reducing latency by 1 RTT but exposing early data to replay attacks.",
+    "expected_rfc": 8446,
+    "expected_sections": ["2.3", "4.2.10", "E.5"],
+    "keywords": ["0-RTT", "early data", "PSK", "replay attack", "latency"]
+  },
+  {
+    "id": "eval-005",
+    "question": "How does RFC 9110 define the 429 Too Many Requests status code?",
+    "ground_truth": "The 429 Too Many Requests status code indicates the user has sent too many requests in a given amount of time, often accompanied by a Retry-After header.",
+    "expected_rfc": 9110,
+    "expected_sections": ["15.5.20"],
+    "keywords": ["429", "Too Many Requests", "rate limiting", "Retry-After"]
+  }
+]
