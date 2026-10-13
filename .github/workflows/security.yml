@@ -1,0 +1,43 @@
+name: Security & Vulnerability Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: "0 4 * * 1" # Weekly automated scan every Monday at 04:00 UTC
+
+jobs:
+  security-audit:
+    name: SAST, Secret Scanning & Dependency Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: TruffleHog Secret Scanner
+        uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified
+
+      - name: Bandit Static Application Security Testing (SAST)
+        run: |
+          bandit -r src/ -ll -ii
+
+      - name: Pip-Audit Dependency Vulnerability Scan
+        run: |
+          pip-audit --strict
