@@ -1,0 +1,145 @@
+"""
+Indexing Pipeline Orchestrator.
+
+Wires together the complete indexing workflow:
+Load RFCs -> Chunk -> Embed -> Upsert to ChromaDB -> Build BM25 -> Persist
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from src.config import PipelineConfig
+from src.indexing.bm25_index import BM25Index
+from src.indexing.embedder import SentenceTransformerEmbedder
+from src.indexing.vector_store import ChromaVectorStore
+from src.ingestion.chunker import Chunk, RFCStructuralChunker
+from src.ingestion.loader import RFCLoader
+
+logger = logging.getLogger(__name__)
+
+
+class IndexingPipeline:
+    """
+    End-to-end indexing pipeline for RFC documents.
+
+    USAGE:
+        config = PipelineConfig()
+        pipeline = IndexingPipeline(config)
+        pipeline.run(source_dir=Path("data/source"))
+
+    The pipeline is idempotent - re-running updates existing chunks
+    via ChromaDB upsert and rebuilds the BM25 index from scratch.
+    """
+
+    def __init__(self, config: PipelineConfig | None = None) -> None:
+        self.config = config or PipelineConfig()
+
+        self.loader = RFCLoader()
+        self.chunker = RFCStructuralChunker(
+            max_chunk_tokens=self.config.ingestion.max_chunk_tokens,
+            chunk_overlap_tokens=self.config.ingestion.chunk_overlap_tokens,
+            min_chunk_tokens=self.config.ingestion.min_chunk_tokens,
+            strip_boilerplate=self.config.ingestion.strip_boilerplate,
+            strip_references=self.config.ingestion.strip_references,
+            preserve_code_blocks=self.config.ingestion.preserve_code_blocks,
+        )
+        self.embedder = SentenceTransformerEmbedder(
+            model_name=self.config.indexing.embedding_model,
+            batch_size=32,
+            normalize=True,
+        )
+        self.vector_store = ChromaVectorStore(
+            persist_directory=self.config.indexing.vector_store_path,
+            collection_name=self.config.indexing.collection_name,
+        )
+        self.bm25_index = BM25Index()
+
+    @property
+    def bm25_path(self) -> Path:
+        """BM25 pickle lives beside (not inside) the Chroma store."""
+        return self.config.indexing.vector_store_path.parent / "bm25_index.pkl"
+
+    def run(self, source_dir: Path) -> dict[str, int]:
+        """
+        Execute the full indexing pipeline.
+
+        Args:
+            source_dir: Directory containing RFC .txt files.
+
+        Returns:
+            Dictionary with indexing statistics.
+
+        Raises:
+            ValueError: If no documents/chunks found, or embedding count mismatch.
+        """
+        logger.info("Starting indexing pipeline for %s", source_dir)
+
+        # Phase 1: Load documents
+        documents = self.loader.load_directory(source_dir)
+        if not documents:
+            raise ValueError(f"No documents found in {source_dir}")
+        logger.info("Loaded %d documents", len(documents))
+
+        # Phase 2: Chunk all documents
+        all_chunks: list[Chunk] = []
+        for doc in documents:
+            chunks = self.chunker.chunk(doc)
+            all_chunks.extend(chunks)
+            logger.info(
+                "RFC %d: %d chunks generated",
+                doc.rfc_number,
+                len(chunks),
+            )
+
+        if not all_chunks:
+            raise ValueError("Chunking produced zero chunks")
+        logger.info("Total chunks: %d", len(all_chunks))
+
+        # Phase 3: Generate embeddings
+        logger.info("Generating embeddings for %d chunks", len(all_chunks))
+        chunk_texts = [c.content for c in all_chunks]
+        embeddings = self.embedder.embed_batch(chunk_texts)
+
+        if len(embeddings) != len(all_chunks):
+            raise ValueError(
+                f"Embedding count ({len(embeddings)}) != chunk count ({len(all_chunks)})"
+            )
+
+        # Phase 4: Upsert to ChromaDB
+        logger.info("Upserting to ChromaDB...")
+        self.vector_store.upsert_chunks(all_chunks, embeddings)
+
+        # Phase 5: Build BM25 index
+        logger.info("Building BM25 index...")
+        self.bm25_index.build_index(all_chunks)
+
+        # Phase 6: Persist BM25 index to disk
+        self.bm25_index.save(self.bm25_path)
+
+        stats = {
+            "documents": len(documents),
+            "chunks": len(all_chunks),
+            "vector_store_count": self.vector_store.count(),
+            "bm25_count": self.bm25_index.count(),
+        }
+
+        logger.info("Indexing complete: %s", stats)
+        return stats
+
+    def clear(self) -> None:
+        """Clear all indices (for fresh re-indexing)."""
+        logger.warning("Clearing all indices...")
+        self.vector_store.clear()
+        self.bm25_index.clear()
+        if self.bm25_path.exists():
+            self.bm25_path.unlink()
+        logger.info("All indices cleared")
+
+    def get_stats(self) -> dict[str, int]:
+        """Get current index statistics without re-indexing."""
+        return {
+            "vector_store_count": self.vector_store.count(),
+            "bm25_count": self.bm25_index.count(),
+        }
