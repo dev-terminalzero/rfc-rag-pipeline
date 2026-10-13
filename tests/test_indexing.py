@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from src.ingestion.chunker import Chunk, BlockType
-from src.indexing.embedder import SentenceTransformerEmbedder
 from src.indexing.bm25_index import BM25Index
+from src.indexing.embedder import SentenceTransformerEmbedder
+from src.ingestion.chunker import BlockType, Chunk
 
 
 def make_chunk(chunk_id: str, content: str, rfc_number: int = 8446) -> Chunk:
