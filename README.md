@@ -1,101 +1,79 @@
-# RFC-RAG Pipeline
+# rfc-rag-pipeline
 
-Evaluation-driven Retrieval-Augmented Generation engine for technical RFCs.
+RAG pipeline for IETF RFCs. Hybrid retrieval (dense + BM25), structural chunking, RRF fusion.
 
-Hybrid search (dense embeddings + BM25 keyword) with Reciprocal Rank Fusion,
-cross-encoder reranking, and LLM-powered answer generation with security guardrails.
+## Problem
+
+Generic RAG pipelines perform poorly on RFC documents for three specific reasons:
+
+1. Fixed-size chunking destroys structure. RFCs are hierarchically organized
+   (sections, subsections, appendices). Splitting at arbitrary token boundaries
+   severs cross-references ("see Section 4.2.1") and separates normative
+   statements from their context.
+
+2. Dense-only retrieval misses exact terms. Protocol identifiers (TLS 1.3,
+   HTTP/2, ECDHE), ABNF productions, and status codes require exact match.
+   Embedding models conflate semantically similar but operationally distinct
+   terms.
+
+3. No evaluation feedback loop. Without systematic retrieval evaluation, you
+   cannot distinguish between a pipeline that works and one that returns
+   plausible-looking but incorrect context.
+
+This pipeline addresses all three. It is not a general-purpose RAG framework.
+It is purpose-built for the structure and vocabulary of IETF RFCs.
 
 ## Architecture
 
-```text
-                       +------------------+
-                       |   RFC .txt Files |
-                       +--------+---------+
-                                |
-                       +--------v---------+
-                       |   RFC Loader     |
-                       +--------+---------+
-                                |
-                       +--------v---------+
-                       |  Structural      |
-                       |  Chunker         |
-                       +--------+---------+
-                                |
-                   +------------+------------+
-                   |                         |
-          +--------v---------+    +----------v-------+
-          | Sentence-Trans.  |    | BM25Okapi        |
-          | Embedder         |    | (JSON persisted) |
-          +--------+---------+    +----------+-------+
-                   |                         |
-          +--------v---------+    +----------v-------+
-          | ChromaDB         |    | Inverted Index   |
-          | Vector Store     |    | (in-memory)      |
-          +--------+---------+    +----------+-------+
-                   |                         |
-                   +------------+------------+
-                                |
-                       +--------v---------+
-                       | Reciprocal Rank  |
-                       | Fusion (k=60)    |
-                       +--------+---------+
-                                |
-                       +--------v---------+
-                       | Cross-Encoder    |
-                       | Reranker         |
-                       +--------+---------+
-                                |
-                       +--------v---------+
-                       | LLM Generator    |
-                       | (Optional)       |
-                       +------------------+## Key Design Decisions
+The pipeline is a DAG with two retrieval paths that converge at fusion:
 
-| Decision | Rationale |
-|---|---|
-| Hybrid retrieval (dense + sparse) | Embeddings capture semantics; BM25 captures exact terms (acronyms, protocol names) |
-| Reciprocal Rank Fusion | Parameter-free score normalization across heterogeneous rankers (Cormack et al. 2009) |
-| Structural chunking | RFCs have hierarchical sections; naive fixed-size splitting destroys cross-references |
-| JSON persistence for BM25 | Eliminates deserialization RCE risk from pickle; BM25Okapi rebuilt deterministically on load |
-| Immutable configuration | Frozen dataclasses prevent runtime mutation of pipeline parameters |
-| No LangChain in default deps | Direct integration with ChromaDB, sentence-transformers, OpenAI SDK reduces attack surface |
-| Security guardrails at every layer | Input validation, prompt injection detection, output sanitization, canary leak prevention |
+    RFC .txt --> Loader --> Structural Chunker --> Embedder --> ChromaDB
+                                                --> BM25Okapi --> JSON index
 
-## Project Structure
+    Query --> Embedder --> ChromaDB (dense top-k)  --+
+          --> BM25       --> BM25Okapi (sparse top-k) +--> RRF --> Reranker --> LLM
 
-```text
-rfc-rag-pipeline/
-  src/
-    config.py                  # Immutable pipeline configuration
-    ingestion/
-      loader.py                # RFC text file loader with metadata extraction
-      chunker.py               # Section-aware structural chunker
-    indexing/
-      pipeline.py              # End-to-end indexing orchestrator
-      embedder.py              # Sentence-transformer embedding wrapper
-      vector_store.py          # ChromaDB persistent vector store
-      bm25_index.py            # BM25Okapi sparse index (JSON persistence)
-    retrieval/
-      hybrid_search.py         # Dense + sparse search orchestration
-      fusion.py                # Reciprocal Rank Fusion implementation
-      reranker.py              # Cross-encoder reranking
-    generation/
-      llm.py                   # OpenAI answer generation
-    security/
-      input_validation.py      # Query sanitization and path traversal prevention
-      llm_guardrails.py        # Prompt injection and canary leak detection
-      pipeline_guard.py        # End-to-end security gate
-  tests/                       # 56 tests covering all layers
-  data/source/                 # RFC .txt files (RFC 8446, RFC 9110)
-  pyproject.toml               # Project metadata and tool configuration
-  run.ps1                      # PowerShell task runner (format, check, test)
+Ingestion. The loader strips RFC boilerplate (headers, copyright, TOC) and
+extracts metadata. The chunker walks the section hierarchy, keeping each
+section as a single chunk when possible and splitting only when a section
+exceeds the token budget. Code blocks (ABNF, examples, ASCII diagrams) are
+preserved atomically.
+
+Retrieval. Two independent rankers produce candidate lists. Dense retrieval
+(sentence-transformers, cosine similarity in ChromaDB) captures semantic
+similarity. Sparse retrieval (BM25Okapi) captures exact term matches.
+Reciprocal Rank Fusion (Cormack, Clarke & Buttcher 2009; k=60) merges the
+two ranked lists without requiring score normalization across heterogeneous
+rankers.
+
+Generation. Top-k fused results are passed to an LLM (OpenAI) with a system
+prompt that constrains output to retrieved context. Input queries are
+validated and outputs are sanitized before reaching the caller.
+
+## Trade-offs and Limitations
+
+These are deliberate, not oversights:
+
+- Full re-index on every run. No incremental change detection yet. Acceptable
+  for a corpus of ~100 RFCs; not acceptable for thousands.
+
+- No learned fusion. RRF is parameter-free but suboptimal compared to a
+  trained fusion model. Chosen because training data for RFC-specific
+  retrieval does not exist.
+
+- BM25 rebuilds on load. The JSON index stores raw content, not the inverted
+  index. BM25Okapi is reconstructed at load time. This avoids pickle
+  deserialization (RCE risk) at the cost of a few seconds on startup.
+
+- No API or transport layer. This is a library, not a service. No HTTP
+  server, no WebSocket, no gRPC.
+
+- Single-machine. ChromaDB in local persistent mode. No distributed store.
+
+- Reranker is an interface. The cross-encoder slot exists but ships with a
+  pass-through implementation. Wire in a real model for production use.
+
 ## Quick Start
-
-### Prerequisites
-
-- Python >= 3.11
-- Windows PowerShell 5.1+ (or pwsh 7+)
-
-### Installation
 
     git clone https://github.com/earljohn-spec/rfc-rag-pipeline.git
     cd rfc-rag-pipeline
@@ -103,61 +81,31 @@ rfc-rag-pipeline/
     .\.venv\Scripts\Activate.ps1
     pip install -e ".[dev]"
 
-### Index RFCs
-
-Place RFC .txt files in data/source/ (e.g., rfc8446.txt, rfc9110.txt), then:
-
-    python -c "from pathlib import Path; from src.indexing.pipeline import IndexingPipeline; IndexingPipeline().run(Path('data/source'))"
-
-### Run Quality Checks
+Place RFC .txt files in data/source/, then:
 
     .\run.ps1 check
 
-### Optional: Evaluation Dependencies
+First run downloads the embedding model (~90MB). No GPU required.
 
-    pip install -e ".[eval]"
+## Layout
 
-## Configuration
+    src/
+      config.py              Frozen dataclass configuration
+      ingestion/             Loader + structural chunker
+      indexing/              Embedder, ChromaDB, BM25, pipeline orchestrator
+      retrieval/             Hybrid search, RRF, reranker
+      generation/            OpenAI LLM wrapper
+      security/              Input validation, injection detection, output guards
+    tests/                   56 tests, all layers
 
-All configuration is defined in src/config.py as frozen dataclasses. Key parameters:
+All parameters have defaults in src/config.py. Override via constructor
+arguments. See the PipelineConfig docstring for the full list.
 
-| Parameter | Default | Description |
-|---|---|---|
-| embedding_model | all-MiniLM-L6-v2 | Dense embedding model |
-| collection_name | rfc_chunks | ChromaDB collection name |
-| dense_top_k | 20 | Candidates from vector search |
-| sparse_top_k | 20 | Candidates from BM25 search |
-| rerank_top_k | 5 | Final results after reranking |
-| rrf_smoothing_k | 60 | RRF smoothing constant |
-| max_chunk_tokens | 512 | Maximum tokens per chunk |
-| chunk_overlap_tokens | 50 | Overlap between adjacent chunks |
+## Development
 
-## Security Model
+    .\run.ps1 format    # ruff format
+    .\run.ps1 check     # ruff + mypy + pytest
 
-Defense-in-depth across four layers:
-
-1. **Input Validation** -- Query length limits, character allowlisting, path traversal prevention
-2. **Prompt Injection Detection** -- Pattern-based detection of jailbreak attempts and instruction overrides
-3. **Output Sanitization** -- Blocks responses containing dangerous patterns (shell commands, SQL, file paths)
-4. **Canary Leak Prevention** -- Detects and blocks exfiltration of system prompts or internal configuration
-
-All checks are implemented in src/security/ and enforced by PipelineGuard before any LLM call.
-
-## Tech Stack
-
-| Component | Technology |
-|---|---|
-| Vector store | ChromaDB |
-| Dense embeddings | sentence-transformers (all-MiniLM-L6-v2) |
-| Sparse retrieval | rank-bm25 (BM25Okapi) |
-| Fusion | Reciprocal Rank Fusion (custom) |
-| LLM generation | OpenAI API |
-| Evaluation | Ragas (optional) |
-| Linting | Ruff |
-| Type checking | mypy (strict) |
-| Security scanning | Bandit, pip-audit |
-| Testing | pytest, pytest-cov |
-
-## License
-
-MIT
+Evaluation deps are optional: pip install -e ".[eval]" (pulls in ragas,
+which transitively depends on LangChain -- kept out of the default install
+for this reason).
