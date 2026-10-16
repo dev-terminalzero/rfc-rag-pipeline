@@ -31,3 +31,4 @@ chroma_data/
 *.pkl
 
 bm25_index.json
+index_manifest.json

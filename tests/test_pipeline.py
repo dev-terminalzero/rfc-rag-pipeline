@@ -77,3 +77,84 @@ class TestIndexingPipeline:
 
         stats = pipeline.get_stats()
         assert stats["bm25_count"] == 0
+
+
+class TestIncrementalIndexing:
+    """Tests for hash-based incremental indexing."""
+
+    @staticmethod
+    def _make_pipeline(tmp_path: Path) -> IndexingPipeline:
+        """Create a pipeline with vector_store_path pointing at tmp_path."""
+        from dataclasses import replace
+
+        config = PipelineConfig()
+        config = replace(
+            config,
+            indexing=replace(config.indexing, vector_store_path=tmp_path / "chroma"),
+        )
+        return IndexingPipeline(config=config)
+
+    def test_compute_manifest_hashes_txt_files(self, tmp_path: Path) -> None:
+        """Manifest contains SHA-256 hashes for each .txt file."""
+        (tmp_path / "rfc1.txt").write_text("hello world", encoding="utf-8")
+        (tmp_path / "rfc2.txt").write_text("foo bar", encoding="utf-8")
+        (tmp_path / "notes.md").write_text("ignored", encoding="utf-8")
+
+        pipeline = IndexingPipeline()
+        manifest = pipeline._compute_manifest(tmp_path)
+
+        assert len(manifest) == 2
+        assert "rfc1.txt" in manifest
+        assert "rfc2.txt" in manifest
+        assert "notes.md" not in manifest
+        assert len(manifest["rfc1.txt"]) == 64
+
+    def test_compute_manifest_empty_dir(self, tmp_path: Path) -> None:
+        """Empty directory produces empty manifest."""
+        pipeline = IndexingPipeline()
+        manifest = pipeline._compute_manifest(tmp_path)
+        assert manifest == {}
+
+    def test_save_and_load_manifest_roundtrip(self, tmp_path: Path) -> None:
+        """Manifest survives save/load roundtrip."""
+        pipeline = self._make_pipeline(tmp_path)
+        (tmp_path / "chroma").mkdir(parents=True, exist_ok=True)
+
+        original = {"rfc1.txt": "abc123", "rfc2.txt": "def456"}
+        pipeline._save_manifest(original)
+        loaded = pipeline._load_manifest()
+
+        assert loaded == original
+
+    def test_load_manifest_missing_file(self, tmp_path: Path) -> None:
+        """Missing manifest returns empty dict."""
+        pipeline = self._make_pipeline(tmp_path)
+        assert pipeline._load_manifest() == {}
+
+    def test_run_skips_when_unchanged(self, tmp_path: Path) -> None:
+        """Second run with identical files returns status=unchanged."""
+        source = tmp_path / "source"
+        source.mkdir()
+        (source / "rfc9999.txt").write_text(
+            "Title: Test RFC\n\n1. Introduction\n\nTest content.\n",
+            encoding="utf-8",
+        )
+
+        pipeline = self._make_pipeline(tmp_path)
+
+        result1 = pipeline.run(source)
+        assert result1["status"] == "indexed"
+
+        result2 = pipeline.run(source)
+        assert result2["status"] == "unchanged"
+
+    def test_clear_removes_manifest(self, tmp_path: Path) -> None:
+        """clear() deletes the manifest file."""
+        pipeline = self._make_pipeline(tmp_path)
+        (tmp_path / "chroma").mkdir(parents=True, exist_ok=True)
+
+        pipeline._save_manifest({"rfc1.txt": "abc"})
+        assert pipeline.manifest_path.exists()
+
+        pipeline.clear()
+        assert not pipeline.manifest_path.exists()

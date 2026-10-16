@@ -7,6 +7,8 @@ Load RFCs -> Chunk -> Embed -> Upsert to ChromaDB -> Build BM25 -> Persist
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -29,8 +31,9 @@ class IndexingPipeline:
         pipeline = IndexingPipeline(config)
         pipeline.run(source_dir=Path("data/source"))
 
-    The pipeline is idempotent - re-running updates existing chunks
-    via ChromaDB upsert and rebuilds the BM25 index from scratch.
+    Supports incremental indexing: if source files have not changed since
+    the last run (detected via SHA-256 content hashes), the pipeline skips
+    re-embedding and returns immediately.
     """
 
     def __init__(self, config: PipelineConfig | None = None) -> None:
@@ -61,7 +64,44 @@ class IndexingPipeline:
         """BM25 index lives beside (not inside) the Chroma store."""
         return self.config.indexing.vector_store_path.parent / "bm25_index.json"
 
-    def run(self, source_dir: Path) -> dict[str, int]:
+    @property
+    def manifest_path(self) -> Path:
+        """Index manifest lives beside the Chroma store and BM25 index."""
+        return self.config.indexing.vector_store_path.parent / "index_manifest.json"
+
+    # ------------------------------------------------------------------
+    # Incremental indexing helpers
+    # ------------------------------------------------------------------
+
+    def _compute_manifest(self, source_dir: Path) -> dict[str, str]:
+        """Compute SHA-256 hash for each .txt file in source_dir."""
+        manifest: dict[str, str] = {}
+        if not source_dir.exists():
+            return manifest
+        for path in sorted(source_dir.glob("*.txt")):
+            content_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest[path.name] = content_hash
+        return manifest
+
+    def _load_manifest(self) -> dict[str, str]:
+        """Load previously saved manifest from disk."""
+        if not self.manifest_path.exists():
+            return {}
+        return json.loads(self.manifest_path.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+    def _save_manifest(self, manifest: dict[str, str]) -> None:
+        """Persist manifest to disk."""
+        self.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        self.manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+
+    # ------------------------------------------------------------------
+    # Main pipeline
+    # ------------------------------------------------------------------
+
+    def run(self, source_dir: Path) -> dict[str, int | str]:
         """
         Execute the full indexing pipeline.
 
@@ -69,12 +109,26 @@ class IndexingPipeline:
             source_dir: Directory containing RFC .txt files.
 
         Returns:
-            Dictionary with indexing statistics.
+            Dictionary with indexing statistics and status.
 
         Raises:
             ValueError: If no documents/chunks found, or embedding count mismatch.
         """
         logger.info("Starting indexing pipeline for %s", source_dir)
+
+        # Phase 0: Incremental check via content hashes
+        current_manifest = self._compute_manifest(source_dir)
+        previous_manifest = self._load_manifest()
+
+        if current_manifest and current_manifest == previous_manifest:
+            logger.info("No source file changes detected; skipping re-index")
+            return {
+                "status": "unchanged",
+                "documents": len(current_manifest),
+                "chunks": 0,
+                "vector_store_count": self.vector_store.count(),
+                "bm25_count": self.bm25_index.count(),
+            }
 
         # Phase 1: Load documents
         documents = self.loader.load_directory(source_dir)
@@ -118,7 +172,11 @@ class IndexingPipeline:
         # Phase 6: Persist BM25 index to disk
         self.bm25_index.save(self.bm25_path)
 
-        stats = {
+        # Phase 7: Save manifest for next incremental check
+        self._save_manifest(current_manifest)
+
+        stats: dict[str, int | str] = {
+            "status": "indexed",
             "documents": len(documents),
             "chunks": len(all_chunks),
             "vector_store_count": self.vector_store.count(),
@@ -135,6 +193,8 @@ class IndexingPipeline:
         self.bm25_index.clear()
         if self.bm25_path.exists():
             self.bm25_path.unlink()
+        if self.manifest_path.exists():
+            self.manifest_path.unlink()
         logger.info("All indices cleared")
 
     def get_stats(self) -> dict[str, int]:

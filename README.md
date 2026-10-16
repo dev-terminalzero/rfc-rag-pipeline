@@ -54,8 +54,9 @@ validated and outputs are sanitized before reaching the caller.
 
 These are deliberate, not oversights:
 
-- Full re-index on every run. No incremental change detection yet. Acceptable
-  for a corpus of ~100 RFCs; not acceptable for thousands.
+- Incremental indexing via content hashes. The pipeline skips re-embedding
+  when source files are unchanged. Full re-index triggers on any add, modify,
+  or delete.
 
 - No learned fusion. RRF is parameter-free but suboptimal compared to a
   trained fusion model. Chosen because training data for RFC-specific
