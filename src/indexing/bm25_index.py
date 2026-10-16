@@ -7,8 +7,8 @@ technical identifiers) where embeddings may fail.
 
 from __future__ import annotations
 
+import json
 import logging
-import pickle
 import re
 from pathlib import Path
 from typing import Any
@@ -26,7 +26,7 @@ class BM25Index:
 
     FEATURES:
     - Tokenization with lowercase and punctuation stripping
-    - Persistent storage via pickle
+    - Persistent storage via JSON (no pickle)
     - Fast O(1) document lookup by ID
     """
 
@@ -114,27 +114,27 @@ class BM25Index:
         return results
 
     def save(self, path: Path) -> None:
-        """Persist BM25 index to disk."""
-        data: dict[str, Any] = {
-            "bm25": self._bm25,
+        """Persist BM25 index to disk as JSON (no pickle)."""
+        data = {
             "doc_ids": self._doc_ids,
-            "doc_map": self._doc_map,
+            "doc_map": {k: [v[0], v[1]] for k, v in self._doc_map.items()},
         }
-        with open(path, "wb") as f:
-            pickle.dump(data, f)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         logger.info("BM25 index saved to %s", path)
 
     def load(self, path: Path) -> None:
-        """Load BM25 index from disk."""
+        """Load BM25 index from disk (JSON, rebuilds BM25Okapi)."""
         if not path.exists():
             logger.warning("BM25 index file not found: %s", path)
             return
 
-        with open(path, "rb") as f:
-            data = pickle.load(f)
-        self._bm25 = data["bm25"]
-        self._doc_ids = data["doc_ids"]
-        self._doc_map = data["doc_map"]
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        self._doc_ids = raw["doc_ids"]
+        self._doc_map = {k: (v[0], v[1]) for k, v in raw["doc_map"].items()}
+
+        # Rebuild BM25 from stored content (tokenization is deterministic)
+        tokenized = [self._tokenize(self._doc_map[d][0]) for d in self._doc_ids]
+        self._bm25 = BM25Okapi(tokenized)
         logger.info("BM25 index loaded: %d documents", len(self._doc_ids))
 
     def count(self) -> int:

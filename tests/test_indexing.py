@@ -79,7 +79,7 @@ class TestBM25Index:
         index = BM25Index()
         index.build_index(chunks)
 
-        save_path = tmp_path / "bm25.pkl"
+        save_path = tmp_path / "bm25.json"
         index.save(save_path)
 
         # Verify file was created

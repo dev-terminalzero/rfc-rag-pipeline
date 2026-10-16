@@ -58,8 +58,8 @@ class IndexingPipeline:
 
     @property
     def bm25_path(self) -> Path:
-        """BM25 pickle lives beside (not inside) the Chroma store."""
-        return self.config.indexing.vector_store_path.parent / "bm25_index.pkl"
+        """BM25 index lives beside (not inside) the Chroma store."""
+        return self.config.indexing.vector_store_path.parent / "bm25_index.json"
 
     def run(self, source_dir: Path) -> dict[str, int]:
         """

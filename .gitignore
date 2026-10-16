@@ -29,3 +29,5 @@ chroma_data/
 *.key
 
 *.pkl
+
+bm25_index.json

@@ -48,7 +48,7 @@ class TestIndexingPipeline:
 
         chroma_dir = tmp_path / "chroma"
         assert pipeline.bm25_path.parent != chroma_dir
-        assert pipeline.bm25_path.name == "bm25_index.pkl"
+        assert pipeline.bm25_path.name == "bm25_index.json"
 
     def test_pipeline_get_stats_empty(self, tmp_path: Path) -> None:
         """Stats expose both counters for empty indices."""
