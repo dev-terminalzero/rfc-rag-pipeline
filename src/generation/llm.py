@@ -9,11 +9,16 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from openai import APIError, OpenAI
+
 from src.config import GenerationConfig
 from src.retrieval.fusion import ScoredDocument
 from src.security.llm_guardrails import LLMSandbox
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_TIMEOUT = 30.0
+_DEFAULT_MAX_RETRIES = 3
 
 
 @dataclass(frozen=True)
@@ -35,10 +40,12 @@ class LLMGenerator:
     @property
     def client(self) -> Any:
         if self._client is None:
-            from openai import OpenAI
-
             api_key = os.environ.get("OPENAI_API_KEY", "dummy_key_for_testing")
-            self._client = OpenAI(api_key=api_key)
+            self._client = OpenAI(
+                api_key=api_key,
+                timeout=_DEFAULT_TIMEOUT,
+                max_retries=_DEFAULT_MAX_RETRIES,
+            )
         return self._client
 
     def generate(self, query: str, context_docs: list[ScoredDocument]) -> GeneratedAnswer:
@@ -62,9 +69,9 @@ class LLMGenerator:
                 max_tokens=self.config.max_tokens,
             )
             raw_output = response.choices[0].message.content or ""
-        except Exception as exc:  # noqa: BLE001 - Fallback to deterministic offline synthesis
+        except APIError as exc:
             logger.warning(
-                "OpenAI generation call skipped or failed (%s). Using fallback synthesis.",
+                "OpenAI API call failed after retries (%s). Using fallback synthesis.",
                 exc,
             )
             raw_output = f"According to RFC context:\n\n{context_docs[0].document.content[:200]}..."
