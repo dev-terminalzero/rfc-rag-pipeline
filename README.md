@@ -110,3 +110,30 @@ arguments. See the PipelineConfig docstring for the full list.
 Evaluation deps are optional: pip install -e ".[eval]" (pulls in ragas,
 which transitively depends on LangChain -- kept out of the default install
 for this reason).
+## Security
+
+The pipeline implements defense-in-depth against the OWASP LLM Top 10 threat categories relevant to RAG systems.
+
+**Input layer:**
+- Reject-by-default allowlist validation (alphanumeric + standard punctuation, max 2,000 characters).
+- Path traversal defense via `resolve()` + `relative_to()` boundary checking.
+- SSRF protection with DNS resolution verification against private, loopback, link-local, and cloud metadata IP ranges (169.254.0.0/16, 100.100.100.0/24).
+- Log injection prevention (newlines and control characters stripped before logging).
+
+**Prompt layer:**
+- 13-pattern heuristic prompt injection detector covering instruction override, role hijacking, system prompt extraction, and special token injection.
+- Per-request canary token embedded in the system prompt. If the LLM echoes the canary, the response is blocked — this detects successful prompt extraction attacks.
+- Sandwich message architecture: system instructions, then retrieved context explicitly labeled as untrusted reference material with instructions not to follow embedded commands, then the user query wrapped in XML tags.
+
+**Output layer:**
+- Post-generation scanning for executable patterns (script tags, javascript URIs, os.system, subprocess calls).
+- Canary token leak check on every response.
+- Generic error messages returned to the caller; real exceptions logged server-side only.
+
+**Audit:**
+- Structured AuditEvent logging with timestamp, user ID, threat level, action taken, and latency for every query.
+
+**Known limitations:**
+- Prompt injection detection is heuristic. Sophisticated encoded or few-shot jailbreaks may bypass regex patterns. The canary token and sandwich architecture provide additional layers but are not guarantees.
+- Input allowlist is ASCII-only. Non-Latin scripts are rejected. Acceptable for RFC content but would need expansion for multilingual use.
+- DNS-based SSRF checks are subject to TOCTOU races between validation and fetch.
