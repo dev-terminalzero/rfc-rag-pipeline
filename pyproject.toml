@@ -8,11 +8,15 @@ version = "0.1.0"
 description = "Evaluation-driven RAG engine for Technical RFCs."
 requires-python = ">=3.11"
 dependencies = [
-    # <1.0.0 until upstream patches CVE-2026-45829 (PYSEC-2026-311,
-    # pre-auth RCE in the ChromaDB *server* API; this project only uses
-    # the embedded PersistentClient, see docs/security-audit-2026-12-26.md).
-    # Remove the cap when a fixed 1.x release exists and pip-audit is clean.
-    "chromadb>=0.5.0,<1.0.0",
+    # Exact pin (verified 2026-12-26: 0.6.3 is the latest 0.x release on
+    # PyPI; there is no 0.6.4/0.7 line to drift into). The 1.x series is
+    # excluded until upstream patches CVE-2026-45829 (PYSEC-2026-311,
+    # CVSS 10.0 pre-auth RCE in the ChromaDB *server* API; this project
+    # only uses the embedded PersistentClient, see
+    # docs/security-audit-2026-12-26.md). An exact pin is deliberate here:
+    # a future 0.7+/1.x must not be picked up silently by a fresh install —
+    # bump explicitly after re-running pip-audit + the full test suite.
+    "chromadb==0.6.3",
     # Transitive via chromadb, which imports `orjson`. Upstream orjson has
     # unfixed RCE-class advisories (PYSEC-2026-4403..4406: heap-buffer
     # overflows in the compact serializer, hash-collision key confusion,
@@ -50,6 +54,14 @@ eval = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
+markers = [
+    # Tests that instantiate a real sentence-transformers model (network
+    # download from Hugging Face on first use). CI runs them (full suite);
+    # locally without the model cache, deselect explicitly instead of
+    # failing on a missing optional heavyweight dependency:
+    #   python -m pytest tests/ -m "not needs_model_download"
+    "needs_model_download: requires sentence-transformers installed and a downloadable/cached embedding model",
+]
 
 [tool.ruff]
 line-length = 100

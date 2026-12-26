@@ -69,6 +69,7 @@ class TestReciprocalRankFusion:
 
 
 class TestHybridSearchEngine:
+    @pytest.mark.needs_model_download
     def test_hybrid_search_end_to_end(self, tmp_path: Path) -> None:
         # 1. Setup indices with test data
         vector_store = ChromaVectorStore(

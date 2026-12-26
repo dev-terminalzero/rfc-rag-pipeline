@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from src.config import PipelineConfig
 from src.indexing.pipeline import IndexingPipeline
 
@@ -131,6 +133,7 @@ class TestIncrementalIndexing:
         pipeline = self._make_pipeline(tmp_path)
         assert pipeline._load_manifest() == {}
 
+    @pytest.mark.needs_model_download
     def test_run_skips_when_unchanged(self, tmp_path: Path) -> None:
         """Second run with identical files returns status=unchanged."""
         source = tmp_path / "source"

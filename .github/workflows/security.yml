@@ -67,8 +67,8 @@ jobs:
         # (embedded ChromaDB client only, never a Chroma server). See
         # docs/security-audit-2026-12-26.md.
         #   Re-check weekly (scheduled run above); remove each ignore as
-        #   soon as a fixed release exists, and drop the <1.0.0 chromadb
-        #   cap in pyproject.toml at the same time.
+        #   soon as a fixed release exists, and drop the exact-pin
+        #   chromadb==0.6.3 in pyproject.toml at the same time.
         #   chromadb (3813-3815): Chroma *server* authz flaws; embedded only.
         #     (311 / CVE-2026-45829 no longer applies: chromadb capped <1.0.)
         #   orjson (4403-4406): GONE from the installed tree — migrated to
