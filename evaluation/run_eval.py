@@ -201,7 +201,9 @@ class RAGEvaluator:
 if __name__ == "__main__":
     vs = ChromaVectorStore(Path("chroma_data"))
     bm = BM25Index()
-    bm.load(Path("bm25_index.pkl"))
+    bm.load(Path("bm25_index.json"))
+    if bm.count() == 0:
+        raise SystemExit("BM25 index is missing or empty. Run the indexing pipeline first.")
     emb = SentenceTransformerEmbedder()
     rerank = CrossEncoderReranker()
 

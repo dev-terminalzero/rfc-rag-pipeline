@@ -97,6 +97,12 @@ class IndexingPipeline:
             encoding="utf-8",
         )
 
+    def _load_existing_index(self) -> bool:
+        """Load the saved BM25 index and check that both stores still match."""
+        self.bm25_index.load(self.bm25_path)
+        count = self.bm25_index.count() if self.bm25_path.exists() else 0
+        return count > 0 and count == self.vector_store.count()
+
     # ------------------------------------------------------------------
     # Main pipeline
     # ------------------------------------------------------------------
@@ -120,7 +126,11 @@ class IndexingPipeline:
         current_manifest = self._compute_manifest(source_dir)
         previous_manifest = self._load_manifest()
 
-        if current_manifest and current_manifest == previous_manifest:
+        if (
+            current_manifest
+            and current_manifest == previous_manifest
+            and self._load_existing_index()
+        ):
             logger.info("No source file changes detected; skipping re-index")
             return {
                 "status": "unchanged",
@@ -163,6 +173,7 @@ class IndexingPipeline:
 
         # Phase 4: Upsert to ChromaDB
         logger.info("Upserting to ChromaDB...")
+        self.vector_store.clear()  # drop chunks left over from older sources
         self.vector_store.upsert_chunks(all_chunks, embeddings)
 
         # Phase 5: Build BM25 index

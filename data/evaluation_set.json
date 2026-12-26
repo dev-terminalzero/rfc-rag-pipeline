@@ -33,10 +33,10 @@
   },
   {
     "id": "eval-005",
-    "question": "How does RFC 9110 define the 429 Too Many Requests status code?",
-    "ground_truth": "The 429 Too Many Requests status code indicates the user has sent too many requests in a given amount of time, often accompanied by a Retry-After header.",
+    "question": "How does RFC 9110 define the 413 Content Too Large status code?",
+    "ground_truth": "The 413 Content Too Large status code indicates the server refuses to process a request because the request content is larger than it is willing or able to process. If the condition is temporary, the server should send a Retry-After header.",
     "expected_rfc": 9110,
-    "expected_sections": ["15.5.20"],
-    "keywords": ["429", "Too Many Requests", "rate limiting", "Retry-After"]
+    "expected_sections": ["15.5.14"],
+    "keywords": ["413", "Content Too Large", "request content", "Retry-After"]
   }
 ]
