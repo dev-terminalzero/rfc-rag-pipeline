@@ -1,7 +1,8 @@
-# Technical IETF Standard Retrieval-Augmented Generation Pipeline (`rfc-rag-pipeline`)
+# RFC RAG Pipeline: hybrid search over IETF standards
 
 [![CI Pipeline](https://github.com/dev-terminalzero/rfc-rag-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-terminalzero/rfc-rag-pipeline/actions/workflows/ci.yml)
-[![Governance](https://img.shields.io/badge/Governance-PMBOK%20%2F%20IEEE%20WBS-blue?style=flat-square)](docs/WBS.md)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 An AI infrastructure system that implements Retrieval-Augmented Generation (RAG) over technical IETF RFC documentation using BM25 Okapi lexical ranking, ChromaDB vector embedding storage, structural chunking, and hybrid search fusion.
 
@@ -108,7 +109,16 @@ Date-bound maintenance items (the `meteorjson` successor decision before 2027-05
 
 ---
 
-## Governance
+## License
 
-- WBS Governance: Formally documented under PMBOK/IEEE standards in docs/WBS.md.
-- Maintainer: Earl John Plaza (solo project)
+Released under the [MIT License](LICENSE).
+
+## Documentation
+
+- [SECURITY.md](SECURITY.md): security policy, supported versions, and dependency invariants.
+- [Dependency playbook](docs/dependency-playbook.md): step-by-step procedures for the trigger-bound upgrades (`meteorjson` successor decision, ChromaDB pin bump).
+- [Security audit](docs/security-audit-2026-12-26.md): 2026-12-26 findings register, fixes, residual risks, and re-run instructions.
+- [QA check](docs/qa-check-2026-12-26.md): quality-audit report and follow-ups, including the code-indent experiment.
+- [WBS](docs/WBS.md): PMBOK/IEEE work breakdown structure.
+
+Maintainer: Earl John Plaza (solo project)
