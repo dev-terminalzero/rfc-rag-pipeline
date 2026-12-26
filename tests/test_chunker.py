@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from src.ingestion.chunker import BlockType, RFCStructuralChunker
 from src.ingestion.loader import Document
 
@@ -99,3 +101,88 @@ class TestStructuralChunker:
         chunker = RFCStructuralChunker()
         chunks = chunker.chunk(make_doc(text))
         assert chunks[0].block_type == BlockType.CODE
+
+
+class TestChunkerQualityBatch:
+    """Chunker-quality batch (2026-12-26): title classification + code ceiling."""
+
+    def test_substring_titles_are_not_misclassified(self) -> None:
+        """'URI References' / 'Message Abstraction' are prose, not ref/abstract.
+
+        Regression: substring matching classified RFC 9110 §4.1 and §6
+        accordingly — under strip_references=True §4.1 would have been
+        silently dropped from the index.
+        """
+        text = (
+            "1.  Introduction\n\nIntro text here.\n\n"
+            "2.  Cross-References to Registries\n\nRegistry cross reference text.\n\n"
+            "3.  URI References\n\nURI reference syntax text.\n\n"
+            "4.  Message Abstraction\n\nAbstraction layer text.\n\n"
+            "5.  Normative References\n\n[RFC2119] normative reference entry.\n\n"
+            "6.  Abstract\n\nThis document specifies things.\n"
+        )
+        chunker = RFCStructuralChunker(strip_references=True)
+        chunks = chunker.chunk(make_doc(text))
+        by_section = {c.section_number: c for c in chunks}
+        assert by_section["2"].block_type == BlockType.PROSE
+        assert by_section["3"].block_type == BlockType.PROSE
+        assert by_section["3"].content.find("URI reference syntax") >= 0
+        assert by_section["4"].block_type == BlockType.PROSE
+        assert by_section["6"].block_type == BlockType.ABSTRACT
+        assert "5" not in by_section  # exact Normative References still stripped
+
+    def test_multiword_boilerplate_title_still_stripped(self) -> None:
+        text = (
+            "1.  Introduction\n\nIntro text here.\n\n"
+            "2.  Table of Contents\n\nContents listing goes here.\n"
+        )
+        chunker = RFCStructuralChunker(strip_boilerplate=True)
+        chunks = chunker.chunk(make_doc(text))
+        assert not any("Table of Contents" in c.content for c in chunks)
+
+    def test_code_block_preserved_under_ceiling(self) -> None:
+        body = "\n".join(["    alpha beta"] * 15)  # ~45 tokens: > max 20, < ceiling 80
+        text = f"1.  Code Sample\n\n{body}"
+        chunker = RFCStructuralChunker(
+            max_chunk_tokens=20, chunk_overlap_tokens=5, code_ceiling_multiplier=4
+        )
+        chunks = chunker.chunk(make_doc(text))
+        assert len(chunks) == 1
+        assert chunks[0].block_type == BlockType.CODE
+        assert chunks[0].content.count("alpha beta") == 15
+
+    def test_code_block_over_ceiling_splits_by_lines(self) -> None:
+        body = "\n".join(["    alpha beta"] * 40)  # ~112 tokens > ceiling 80
+        text = f"1.  Code Sample\n\n{body}"
+        chunker = RFCStructuralChunker(
+            max_chunk_tokens=20, chunk_overlap_tokens=5, code_ceiling_multiplier=4
+        )
+        chunks = chunker.chunk(make_doc(text))
+        assert len(chunks) >= 3
+        assert all(c.block_type == BlockType.CODE for c in chunks)
+        total_lines = sum(c.content.count("alpha beta") for c in chunks)
+        assert total_lines == 40  # nothing lost, nothing duplicated
+        assert all(c.token_count <= 30 for c in chunks)
+
+    def test_oversized_prose_paragraph_splits_by_lines(self) -> None:
+        body = "\n".join(["word word"] * 40)  # one paragraph, flush-left (prose)
+        text = f"1.  Long Paragraph\n\n{body}"
+        chunker = RFCStructuralChunker(max_chunk_tokens=20, chunk_overlap_tokens=5)
+        chunks = chunker.chunk(make_doc(text))
+        assert len(chunks) > 1
+        assert sum(c.content.count("word word") for c in chunks) == 40
+
+    def test_invalid_code_ceiling_multiplier_rejected(self) -> None:
+        import pytest
+
+        with pytest.raises(ValueError):
+            RFCStructuralChunker(code_ceiling_multiplier=0)
+        with pytest.raises(ValueError):
+            RFCStructuralChunker(code_ceiling_multiplier=True)
+
+    def test_config_carries_code_ceiling_multiplier(self) -> None:
+        from src.config import IngestionConfig
+
+        assert IngestionConfig().code_ceiling_multiplier == 4
+        with pytest.raises(ValueError):
+            IngestionConfig(code_ceiling_multiplier=0)
