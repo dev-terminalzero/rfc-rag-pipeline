@@ -12,8 +12,24 @@ FEATURES:
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any
+
+try:
+    import meteorjson as _meteorjson
+
+    # Pin `orjson` to the patched meteorjson fork BEFORE chromadb imports
+    # it (chromadb does `import orjson` internally). The meteorjson[orjson]
+    # extra normally installs a .pth startup finder that does the same
+    # aliasing, but that finder is absent under `python -S` and embedded
+    # interpreters, where upstream orjson (unfixed PYSEC-2026-4403..4406,
+    # incl. serializer heap-buffer overflows) would otherwise load.
+    # Force-assign (not setdefault) so even a previously imported upstream
+    # module is displaced for chromadb's subsequent import.
+    sys.modules["orjson"] = _meteorjson
+except ImportError:  # pragma: no cover - meteorjson is a hard dependency
+    pass
 
 import chromadb
 from chromadb.config import Settings

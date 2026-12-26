@@ -31,5 +31,12 @@ jobs:
         python -m pip install --upgrade pip
         pip install -e ".[dev]"
 
+    # Upstream orjson (pulled in by chromadb) is superseded by the patched
+    # meteorjson fork via meteorjson[orjson]; pip leaves a dormant copy
+    # behind, so remove it — the suite must pass with meteorjson only
+    # (see security.yml for the full rationale).
+    - name: Remove dormant upstream orjson (superseded by meteorjson)
+      run: pip uninstall -y orjson
+
     - name: Run Pytest Test Suite
       run: python -m pytest tests/ -v

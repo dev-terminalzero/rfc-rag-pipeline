@@ -13,10 +13,20 @@ dependencies = [
     # the embedded PersistentClient, see docs/security-audit-2026-12-26.md).
     # Remove the cap when a fixed 1.x release exists and pip-audit is clean.
     "chromadb>=0.5.0,<1.0.0",
-    # Transitive via chromadb. <3.12.0 avoids PYSEC-2026-4404 (heap
-    # overflow in orjson 3.12/3.13 compact serializer, unfixed upstream).
-    # Remove the cap when a patched orjson is released.
-    "orjson>=3.10.0,<3.12.0",
+    # Transitive via chromadb, which imports `orjson`. Upstream orjson has
+    # unfixed RCE-class advisories (PYSEC-2026-4403..4406: heap-buffer
+    # overflows in the compact serializer, hash-collision key confusion,
+    # released-memoryview UAF in loads) — a version cap cannot fix those.
+    # meteorjson is Trail of Bits' patched drop-in fork (same API); the
+    # [orjson] extra aliases `import orjson` — including inside chromadb —
+    # to meteorjson at interpreter startup, and [tool.uv] below keeps uv
+    # from installing upstream orjson at all. pip has no transitive-exclude
+    # mechanism: pip installs leave a dormant upstream orjson copy that is
+    # never imported (startup finder + the shim in src/indexing/
+    # vector_store.py); uninstall it with `pip uninstall orjson`.
+    # NOTE: upstream commits to maintain this fork only until 2027-05-31 —
+    # re-evaluate (upstream fix or successor) before that date.
+    "meteorjson[orjson]>=3.13.0,<4.0.0",
     "sentence-transformers>=3.0.0,<7.0.0",
     "rank-bm25>=0.2.2,<0.3.0",
     "openai>=1.30.0,<4.0.0",
@@ -44,3 +54,9 @@ addopts = "-v --tb=short"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+# Keep upstream orjson out of uv-resolved environments entirely; the
+# meteorjson[orjson] extra (project dependencies, above) provides the
+# `orjson` import surface chromadb needs, backed by the patched fork.
+[tool.uv]
+exclude-dependencies = ["orjson"]

@@ -217,3 +217,92 @@ class TestLLMClientFailClosed:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
             _ = LLMGenerator().client
+
+
+class TestMeteorjsonMigration:
+    """orjson must never be the loaded implementation.
+
+    Upstream orjson has unfixed RCE-class advisories (PYSEC-2026-4403..4406);
+    chromadb imports it internally, so the project depends on
+    ``meteorjson[orjson]`` (patched fork) whose compatibility extra aliases
+    ``import orjson`` to meteorjson, with a second pin in
+    ``src/indexing/vector_store.py`` for `-S`/embedded interpreters where
+    the .pth startup finder never runs. See
+    docs/security-audit-2026-12-26.md (follow-up section).
+    """
+
+    def test_orjson_import_resolves_to_meteorjson(self) -> None:
+        meteorjson = pytest.importorskip("meteorjson")
+        import orjson
+
+        assert orjson is meteorjson
+
+    def test_vector_store_shim_covers_no_site_mode(self) -> None:
+        # `python -S` skips site initialization, so the meteorjson-orjson
+        # .pth finder is never installed and a plain `import orjson` WOULD
+        # load upstream orjson. Importing the vector store must still pin
+        # sys.modules["orjson"] to meteorjson before chromadb loads.
+        import os
+        import site
+        import subprocess
+        import sys
+
+        code = (
+            "import src.indexing.vector_store, orjson, meteorjson;"
+            "assert orjson is meteorjson, 'orjson shim failed under -S'"
+        )
+        repo_root = Path(__file__).resolve().parents[1]
+        site_packages = [p for p in site.getsitepackages() if Path(p).exists()]
+        if not site_packages:
+            pytest.skip("no site-packages directory to expose to the child interpreter")
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(repo_root), *site_packages]),
+        }
+        result = subprocess.run(
+            [sys.executable, "-S", "-c", code],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+            cwd=repo_root,
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_nested_arrays_serialize_safely(self) -> None:
+        # PYSEC-2026-4406 shape: nested arrays exhausting the serializer's
+        # reserved closing-bracket space (heap OOB write upstream).
+        meteorjson = pytest.importorskip("meteorjson")
+        nested: list[object] = []
+        cursor = nested
+        for i in range(200):
+            nxt: list[object] = []
+            cursor.append(nxt)
+            cursor.append("x" * 50)
+            cursor.append(i)
+            cursor = nxt
+        assert meteorjson.loads(meteorjson.dumps(nested)) == nested
+
+    def test_strings_then_numbers_serialize_safely(self) -> None:
+        # PYSEC-2026-4404 shape: long strings consuming the space reserved
+        # for subsequent numbers in the compact serializer.
+        meteorjson = pytest.importorskip("meteorjson")
+        payload = ["s" * 500] * 200 + list(range(2000))
+        assert meteorjson.loads(meteorjson.dumps(payload)) == payload
+
+    def test_released_memoryview_rejected(self) -> None:
+        # PYSEC-2026-4405: loads() must not read through a released
+        # memoryview's freed buffer.
+        meteorjson = pytest.importorskip("meteorjson")
+        view = memoryview(bytearray(b'{"a": 1}'))
+        view.release()
+        with pytest.raises(meteorjson.JSONDecodeError):
+            meteorjson.loads(view)
+
+    def test_distinct_keys_preserved(self) -> None:
+        # PYSEC-2026-4403 sanity: distinct keys are never conflated.
+        meteorjson = pytest.importorskip("meteorjson")
+        doc = {f"key_{i}": i for i in range(5000)}
+        doc["a"] = 1
+        doc["b"] = 2
+        assert meteorjson.loads(meteorjson.dumps(doc)) == doc
