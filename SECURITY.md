@@ -42,6 +42,10 @@ There is no separate maintenance branch.
 - **ChromaDB is embedded-only.** Never expose this project's ChromaDB as
   an HTTP server; the server-side advisories (PYSEC-2026-3813/3814/3815,
   CVE-2026-45829) are the only pip-audit ignores, justified by that usage.
+- **Locked resolution:** `uv.lock` (committed) freezes the full transitive
+  tree on top of the direct-dependency ranges in `pyproject.toml`. CI runs
+  `uv lock --check`, so dependency changes without a relock fail the build.
+  After changing dependencies run `uv lock` and commit the updated lockfile.
 - **Weekly `pip-audit --strict`** (scheduled workflow, Mondays 04:00 UTC)
   plus Bandit SAST and TruffleHog secret scanning on every PR. New
   advisories fail CI — ignored IDs are removed as soon as fixes land.

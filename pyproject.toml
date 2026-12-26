@@ -31,21 +31,29 @@ dependencies = [
     # NOTE: upstream commits to maintain this fork only until 2027-05-31 —
     # re-evaluate (upstream fix or successor) before that date.
     "meteorjson[orjson]>=3.13.0,<4.0.0",
-    "sentence-transformers>=3.0.0,<7.0.0",
+    # Bounds raised 2026-12-26 to majors verified in CI (PR #3 full suite
+    # green on sentence-transformers 6.3.0 / openai 3.x); uv.lock freezes
+    # the exact transitive tree on top of these ranges.
+    "sentence-transformers>=6.3.0,<7.0.0",
     "rank-bm25>=0.2.2,<0.3.0",
-    "openai>=1.30.0,<4.0.0",
-    "python-dotenv>=1.0.0,<2.0.0",
+    "openai>=3.0.0,<4.0.0",
+    # python-dotenv removed 2026-12-26: it was never imported anywhere in
+    # src/, tests/, or evaluation/ (dead dependency). OPENAI_API_KEY is
+    # read from the real environment; see .env.example.
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0,<10.0",
-    "pytest-cov>=5.0,<8.0",
-    "ruff>=0.4.0,<1.0.0",
-    "mypy>=1.10,<3.0.0",
-    "bandit>=1.8.0,<2.0.0",
-    "pip-audit>=2.7.0,<3.0.0",
+    "pytest>=9.0,<10.0",
+    "pytest-cov>=7.0,<8.0",
+    "ruff>=0.17.0,<1.0.0",
+    "mypy>=2.0.0,<3.0.0",
+    "bandit>=1.9.0,<2.0.0",
+    "pip-audit>=2.10.0,<3.0.0",
 ]
+# NOTE: eval extras are not imported by src/tests (external benchmarking
+# use) and are not installed in CI; uv.lock freezes their resolution, but
+# runtime compatibility is unverified — install and test before relying on them.
 eval = [
     "ragas>=0.1.0,<2.0.0",
     "datasets>=2.19.0,<5.0.0",

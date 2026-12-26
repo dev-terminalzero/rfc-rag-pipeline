@@ -26,6 +26,12 @@ pip install -e ".[dev]"
 pip uninstall orjson   # dormant upstream copy pip leaves behind; this project uses the patched meteorjson fork — see SECURITY.md
 ```
 
+With [uv](https://docs.astral.sh/uv/) you can instead install the fully locked dependency tree (upstream `orjson` is excluded automatically):
+
+```bash
+uv sync --locked --extra dev
+```
+
 Index the bundled RFCs (first run downloads the embedding model, ~90 MB) and search:
 
 ```python
@@ -46,7 +52,7 @@ for hit in engine.search("How does TLS 1.3 achieve forward secrecy?"):
     print(hit.document.metadata, hit.document.content[:80])
 ```
 
-LLM generation additionally requires `OPENAI_API_KEY` in the environment (copy `.env.example` conventions from your deployment; secrets are never committed — see `.gitignore`).
+LLM generation additionally requires `OPENAI_API_KEY` in the environment — see `.env.example` for the expected variables (export it in your shell or secret manager; never commit a real `.env`).
 
 ## Testing & Quality Gates
 
