@@ -73,6 +73,13 @@ class IngestionConfig:
     # preserve meant *never* split, producing mega-chunks whose embeddings
     # are silently truncated by the model.
     code_ceiling_multiplier: int = 4
+    # Minimum leading spaces for a line to count as "code-indented" in the
+    # chunker's code-heavy detection. RFC plain-text body indent is 3
+    # spaces; the previous threshold of 3 therefore classified ~90% of
+    # prose sections as CODE. 4 is the first threshold above body indent
+    # (corpus experiment 2026-12-26: thresholds 4 and 5 classify the two
+    # bundled RFCs identically; 6 differs marginally).
+    code_min_indent: int = 4
 
     def __post_init__(self) -> None:
         _require_positive_int("max_chunk_tokens", self.max_chunk_tokens)
@@ -87,6 +94,7 @@ class IngestionConfig:
                 f"max_chunk_tokens={self.max_chunk_tokens!r}"
             )
         _require_positive_int("code_ceiling_multiplier", self.code_ceiling_multiplier)
+        _require_positive_int("code_min_indent", self.code_min_indent)
         object.__setattr__(self, "source_dir", Path(self.source_dir))
         object.__setattr__(
             self, "supported_extensions", normalize_extensions(self.supported_extensions)
