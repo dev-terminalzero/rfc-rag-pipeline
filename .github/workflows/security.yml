@@ -39,5 +39,19 @@ jobs:
           bandit -r src/ -ll -ii
 
       - name: Pip-Audit Dependency Vulnerability Scan
+        # --exclude-editable skips this project, which is not on PyPI.
+        # Ignored advisories had no patched release as of 2026-12-26:
+        #   chromadb (311, 3813-3815): Chroma server flaws; this project only uses
+        #     the embedded PersistentClient.
+        #   orjson (4403-4406): installed by chromadb; remove once a fix is released.
         run: |
-          pip-audit --strict
+          pip freeze --all --exclude-editable > "$RUNNER_TEMP/requirements.txt"
+          pip-audit --strict --no-deps -r "$RUNNER_TEMP/requirements.txt" \
+            --ignore-vuln PYSEC-2026-311 \
+            --ignore-vuln PYSEC-2026-3813 \
+            --ignore-vuln PYSEC-2026-3814 \
+            --ignore-vuln PYSEC-2026-3815 \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
