@@ -81,6 +81,26 @@ class PipelineSecurityGuard:
                 "sources": [],
                 "security_flagged": True,
             }
+        except RuntimeError as exc:
+            # Operator misconfiguration from deeper layers (canonical
+            # case: LLMGenerator without OPENAI_API_KEY). Fail closed
+            # for the user exactly like other internal errors — the
+            # message stays generic — but audit it as LLM_NOT_CONFIGURED
+            # so deployment bugs are alertable and never confused with
+            # user-triggered security events.
+            logger.error(
+                "LLM pipeline misconfigured for user %s: %s",
+                sanitize_for_log(str(user_id))[:64],
+                sanitize_for_log(str(exc))[:200],
+            )
+            self._log_event(
+                "LLM_NOT_CONFIGURED", user_id, "ERROR", sanitize_for_log(str(exc)), start
+            )
+            return {
+                "answer": "An internal error occurred during query processing.",
+                "sources": [],
+                "security_flagged": True,
+            }
         except Exception as exc:
             logger.exception(
                 "Pipeline execution failed for user %s",

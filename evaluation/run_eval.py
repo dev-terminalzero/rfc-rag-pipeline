@@ -85,6 +85,13 @@ class RAGEvaluator:
         total_keyword_cov = 0.0
         latencies: list[float] = []
 
+        # Warmup (untimed): the first retrieval lazily loads the embedder/
+        # reranker models and the Chroma client/collection. Without this,
+        # one-time loading (seconds) lands in the first sample's latency
+        # and skews avg_latency_ms — worst for the first strategy, which
+        # made cross-strategy latency comparisons meaningless.
+        retrieve_fn(str(eval_samples[0]["question"]))
+
         for sample in eval_samples:
             query = str(sample["question"])
             exp_rfc = int(sample["expected_rfc"])

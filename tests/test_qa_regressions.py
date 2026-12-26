@@ -264,3 +264,86 @@ class TestEvalKeywordBoundary:
             lambda query: [doc],
         )
         assert metrics.keyword_coverage == 1.0
+
+
+class TestQuickFixBatch:
+    """Quick-fix batch (2026-12-26): warmup, tie-breaks, logging, LLM contract."""
+
+    def test_bm25_ties_broken_by_insertion_order(self) -> None:
+        # Two identical "tcp" docs (equal scores) among fillers without the
+        # term — needed because BM25 idf goes <= 0 when the term appears in
+        # (nearly) every document of a tiny corpus, and search drops
+        # non-positive scores.
+        fillers = [
+            replace(_chunk(cid), content=f"unrelated filler {cid} text") for cid in ("c", "d", "e")
+        ]
+        index = BM25Index()
+        index.build_index([_chunk("a"), _chunk("b"), *fillers])
+        results = index.search("tcp", top_k=2)
+        assert [r[0] for r in results] == ["a", "b"]
+
+    def test_vector_store_count_logs_warning_on_failure(self, tmp_path: Path, caplog) -> None:
+        from src.indexing.vector_store import ChromaVectorStore
+
+        store = ChromaVectorStore(tmp_path / "chroma")
+
+        class _Boom:
+            def count(self) -> int:
+                raise RuntimeError("connection lost\nFORGED LOG LINE")
+
+        store._collection = _Boom()  # type: ignore[attr-defined]
+        with caplog.at_level(logging.WARNING, logger="src.indexing.vector_store"):
+            assert store.count() == 0
+        assert "returning 0" in caplog.text
+        # Exception text is flattened to a single log line (no forgery).
+        assert "\n" not in caplog.records[0].getMessage()
+
+    def test_guard_audits_runtimeerror_as_llm_not_configured(self, caplog) -> None:
+        from src.security.pipeline_guard import PipelineSecurityGuard
+
+        guard = PipelineSecurityGuard()
+
+        def boom(query: str) -> None:
+            raise RuntimeError("OPENAI_API_KEY environment variable is not set")
+
+        with caplog.at_level(logging.INFO, logger="src.security.pipeline_guard"):
+            result = guard.guard_query("what is tcp?", "user-1", boom)
+        assert result["security_flagged"] is True
+        # User-facing message stays generic (no config details leak)...
+        assert result["answer"] == "An internal error occurred during query processing."
+        # ...while the audit trail distinguishes misconfiguration.
+        assert "LLM_NOT_CONFIGURED" in caplog.text
+
+    def test_eval_warmup_excludes_first_call_latency(self) -> None:
+        import time
+
+        from evaluation.run_eval import RAGEvaluator
+
+        evaluator = RAGEvaluator(None, None, None, None)  # type: ignore[arg-type]
+        doc = ScoredDocument(
+            RetrievedDocument("d1", "TLS content", {"rfc_number": 8446, "section_number": "1"}),
+            1.0,
+        )
+        calls = {"n": 0}
+
+        def retrieve(query: str) -> list[ScoredDocument]:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                time.sleep(0.05)  # simulate one-time lazy model loading
+            return [doc]
+
+        metrics = evaluator.evaluate_strategy(
+            "s",
+            [
+                {
+                    "question": "q?",
+                    "expected_rfc": 8446,
+                    "expected_sections": ["1"],
+                    "keywords": ["tls"],
+                }
+            ],
+            retrieve,
+        )
+        assert calls["n"] == 2  # 1 untimed warmup + 1 measured
+        assert metrics.avg_latency_ms < 40  # warmup sleep excluded from the average
+        assert metrics.context_recall == 1.0

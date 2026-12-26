@@ -183,10 +183,22 @@ class ChromaVectorStore:
         return out
 
     def count(self) -> int:
-        """Return total number of chunks in the collection."""
+        """Return total number of chunks in the collection.
+
+        Degrades to 0 on any ChromaDB failure (callers use this for
+        empty-store checks), but logs a warning: previously the bare
+        swallow made real store outages indistinguishable from an
+        empty collection.
+        """
         try:
             return int(self.collection.count())
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - graceful degrade, but logged
+            logger.warning(
+                "ChromaDB count failed for collection %s; returning 0 (%s: %s)",
+                self.collection_name,
+                type(exc).__name__,
+                str(exc).replace("\n", " ")[:200],
+            )
             return 0
 
     def clear(self) -> None:
