@@ -50,6 +50,7 @@ class IndexingPipeline:
             strip_references=self.config.ingestion.strip_references,
             preserve_code_blocks=self.config.ingestion.preserve_code_blocks,
             code_ceiling_multiplier=self.config.ingestion.code_ceiling_multiplier,
+            code_min_indent=self.config.ingestion.code_min_indent,
         )
         self.embedder = SentenceTransformerEmbedder(
             model_name=self.config.indexing.embedding_model,

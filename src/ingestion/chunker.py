@@ -92,7 +92,8 @@ class RFCStructuralChunker:
     """5-Phase structural chunker for RFC protocol specifications."""
 
     _SECTION_HEADER_RE = re.compile(r"^(\d+(?:\.\d+)*)\.\s{1,}(.+)$", re.MULTILINE)
-    _CODE_LINE_RE = re.compile(r"^ {3,}\S")
+    # Code-line pattern is compiled per-instance in __init__ from
+    # code_min_indent (default 4 spaces; RFC body indent is 3).
 
     _BOILERPLATE_TITLES = frozenset(
         {
@@ -129,6 +130,7 @@ class RFCStructuralChunker:
         strip_references: bool = False,
         preserve_code_blocks: bool = True,
         code_ceiling_multiplier: int = 4,
+        code_min_indent: int = 4,
         token_counter: TokenCounter | None = None,
     ) -> None:
         if (
@@ -153,6 +155,14 @@ class RFCStructuralChunker:
             or code_ceiling_multiplier < 1
         ):
             raise ValueError("code_ceiling_multiplier must be a positive integer")
+        if (
+            not isinstance(code_min_indent, int)
+            or isinstance(code_min_indent, bool)
+            or code_min_indent < 1
+        ):
+            raise ValueError("code_min_indent must be a positive integer")
+        self.code_min_indent = code_min_indent
+        self._code_line_re = re.compile("^ {" + str(code_min_indent) + r",}\S")
         self.code_ceiling_multiplier = code_ceiling_multiplier
         self.preserve_code_blocks = preserve_code_blocks
         self.token_counter = token_counter or ApproximateTokenCounter()
@@ -325,7 +335,7 @@ class RFCStructuralChunker:
         lines = [l for l in text.split("\n") if l.strip()]
         if not lines:
             return False
-        indented = sum(1 for l in lines if self._CODE_LINE_RE.match(l))
+        indented = sum(1 for l in lines if self._code_line_re.match(l))
         return (indented / len(lines)) > 0.6
 
     def _filter_sections(self, sections: list[Section]) -> list[Section]:

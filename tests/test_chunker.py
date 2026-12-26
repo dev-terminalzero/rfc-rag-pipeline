@@ -186,3 +186,43 @@ class TestChunkerQualityBatch:
         assert IngestionConfig().code_ceiling_multiplier == 4
         with pytest.raises(ValueError):
             IngestionConfig(code_ceiling_multiplier=0)
+
+
+class TestCodeIndentThreshold:
+    """Indent experiment (2026-12-26): code detection threshold parameter."""
+
+    @staticmethod
+    def _doc_with_indent(spaces: int) -> Document:
+        body = "\n".join([" " * spaces + "prose text here"] * 4)
+        return make_doc(f"1.  Sample Section\n\n{body}")
+
+    def test_three_space_body_is_prose_by_default(self) -> None:
+        # RFC plain-text body indent is 3 spaces; that must not read as code.
+        chunks = RFCStructuralChunker().chunk(self._doc_with_indent(3))
+        assert chunks[0].block_type == BlockType.PROSE
+
+    def test_threshold_3_reproduces_previous_behavior(self) -> None:
+        chunks = RFCStructuralChunker(code_min_indent=3).chunk(self._doc_with_indent(3))
+        assert chunks[0].block_type == BlockType.CODE
+
+    def test_deeper_indent_is_code_by_default(self) -> None:
+        chunks = RFCStructuralChunker().chunk(self._doc_with_indent(6))
+        assert chunks[0].block_type == BlockType.CODE
+
+    def test_threshold_6_reclassifies_4_space_indent_as_prose(self) -> None:
+        doc = self._doc_with_indent(4)
+        assert RFCStructuralChunker().chunk(doc)[0].block_type == BlockType.CODE
+        assert RFCStructuralChunker(code_min_indent=6).chunk(doc)[0].block_type == BlockType.PROSE
+
+    def test_invalid_code_min_indent_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            RFCStructuralChunker(code_min_indent=0)
+        with pytest.raises(ValueError):
+            RFCStructuralChunker(code_min_indent=True)
+
+    def test_config_carries_code_min_indent(self) -> None:
+        from src.config import IngestionConfig
+
+        assert IngestionConfig().code_min_indent == 4
+        with pytest.raises(ValueError):
+            IngestionConfig(code_min_indent=0)
