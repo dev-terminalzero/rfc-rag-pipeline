@@ -7,6 +7,7 @@ precise relevance scores for top candidate chunks.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Any
 
@@ -40,7 +41,13 @@ class CrossEncoderReranker:
             from sentence_transformers import CrossEncoder
 
             logger.info("Loading Cross-Encoder model: %s", self.model_name)
-            self._model = CrossEncoder(self.model_name)
+            # Explicitly refuse remote-code model repos: loading stands
+            # only for plain weight/config files. Passed only when the
+            # installed version supports the kwarg.
+            kwargs: dict[str, Any] = {}
+            if "trust_remote_code" in inspect.signature(CrossEncoder.__init__).parameters:
+                kwargs["trust_remote_code"] = False
+            self._model = CrossEncoder(self.model_name, **kwargs)
             logger.info("Cross-Encoder model loaded successfully")
         return self._model
 
@@ -61,6 +68,8 @@ class CrossEncoderReranker:
         Returns:
             List of ScoredDocument re-sorted by cross-encoder score.
         """
+        if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+            raise ValueError("top_k must be a positive integer")
         if not documents:
             return []
 

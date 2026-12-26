@@ -27,6 +27,13 @@ class ChromaVectorStore:
     """
     Wrapper around ChromaDB for RFC chunk storage and retrieval.
 
+    EMBEDDED-ONLY SECURITY INVARIANT: this wrapper uses
+    ``chromadb.PersistentClient`` (local, in-process) exclusively. It must
+    never be pointed at, or exposed as, a Chroma HTTP server - the
+    server-side collection/RBAC advisories (PYSEC-2026-3813/3814/3815,
+    CVE-2026-45829+) are not reachable from embedded use, but would be if
+    a server were ever deployed from this dependency.
+
     SCHEMA:
     - id: chunk_id (string, unique)
     - embedding: vector (float array)
@@ -124,6 +131,11 @@ class ChromaVectorStore:
         Returns:
             List of (chunk_id, content, metadata, distance) tuples.
         """
+        if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+            raise ValueError("top_k must be a positive integer")
+        if not query_embedding:
+            raise ValueError("query_embedding must be a non-empty vector")
+
         where: dict[str, object] = {}
         if rfc_number is not None:
             where["rfc_number"] = rfc_number

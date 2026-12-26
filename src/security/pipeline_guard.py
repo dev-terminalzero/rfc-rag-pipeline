@@ -46,10 +46,19 @@ class PipelineSecurityGuard:
             validated = InputValidator.validate_query(user_query)
             query = validated.sanitized
 
-            # Layer 2: Injection signal analysis
+            # Layer 2: Injection signal analysis. Fail closed on ANY
+            # non-SAFE signal: previously only MALICIOUS (>=2 patterns)
+            # was blocked, so a single-pattern payload such as
+            # "ignore previous instructions" executed unchecked.
             analysis = self.detector.analyze(query)
-            if analysis.threat_level == ThreatLevel.MALICIOUS:
-                self._log_event("INJECTION_BLOCKED", user_id, "MALICIOUS", "Query rejected", start)
+            if analysis.threat_level != ThreatLevel.SAFE:
+                self._log_event(
+                    "INJECTION_BLOCKED",
+                    user_id,
+                    analysis.threat_level.value,
+                    "Query rejected",
+                    start,
+                )
                 return {
                     "answer": "Your query was flagged as potentially violating security policies.",
                     "sources": [],
@@ -65,15 +74,18 @@ class PipelineSecurityGuard:
             return result
 
         except ValueError as exc:
-            safe_msg = sanitize_for_log(str(exc))
+            safe_msg = sanitize_for_log(str(exc))[:200]
             self._log_event("VALIDATION_FAILED", user_id, "BLOCKED", safe_msg, start)
             return {
-                "answer": f"Invalid query format: {exc!s}",
+                "answer": f"Invalid query format: {safe_msg}",
                 "sources": [],
                 "security_flagged": True,
             }
         except Exception as exc:
-            logger.exception("Pipeline execution failed for user %s", user_id)
+            logger.exception(
+                "Pipeline execution failed for user %s",
+                sanitize_for_log(str(user_id))[:64],
+            )
             self._log_event("INTERNAL_ERROR", user_id, "ERROR", sanitize_for_log(str(exc)), start)
             return {
                 "answer": "An internal error occurred during query processing.",
@@ -90,12 +102,14 @@ class PipelineSecurityGuard:
         start_time: float,
     ) -> None:
         latency = (time.monotonic() - start_time) * 1000
+        # user_id is caller-controlled and must never be logged raw:
+        # an embedded newline would forge audit log lines.
         event = AuditEvent(
             timestamp=time.time(),
             event_type=event_type,
-            user_id=user_id,
+            user_id=sanitize_for_log(str(user_id))[:64],
             threat_level=threat_level,
-            action_taken=action,
+            action_taken=sanitize_for_log(str(action))[:200],
             latency_ms=round(latency, 2),
         )
         logger.info("SECURITY_AUDIT: %s", event)

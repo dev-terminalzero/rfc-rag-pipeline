@@ -20,7 +20,14 @@ logger = logging.getLogger(__name__)
 
 def sanitize_for_log(text: str) -> str:
     """Sanitize user-derived input to prevent log forging/injection."""
-    return text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return (
+        text.replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+        .replace("\x0b", "\\v")
+        .replace("\x0c", "\\f")
+        .replace("\x1b", "?")
+    )
 
 
 @dataclass(frozen=True)
@@ -61,6 +68,15 @@ class InputValidator:
         if len(query) > cls.MAX_QUERY_LENGTH:
             raise ValueError(f"Query exceeds maximum length of {cls.MAX_QUERY_LENGTH} characters")
 
+        # Reject C0 control characters other than tab/newline/CR (normalized
+        # below). NUL and friends have no legitimate place in a query and are
+        # a classic log/terminal injection vector.
+        if any(ord(c) < 0x20 and c not in "\t\n\r" for c in query):
+            raise ValueError(
+                "Query contains disallowed characters. Only alphanumeric characters, "
+                "spaces, and standard technical punctuation are permitted."
+            )
+
         if not cls._SAFE_QUERY_RE.match(query):
             logger.warning(
                 "Query rejected by allowlist: %s",
@@ -71,15 +87,29 @@ class InputValidator:
                 "spaces, and standard technical punctuation are permitted."
             )
 
+        # Collapse every whitespace run (including newlines) to a single
+        # space so a query can never forge log lines or break out of the
+        # single-line prompt framing downstream.
+        sanitized = re.sub(r"\s+", " ", query).strip()
+
         return ValidatedQuery(
             original=raw_query,
-            sanitized=query,
-            token_count_estimate=max(1, len(query.split())),
+            sanitized=sanitized,
+            token_count_estimate=max(1, len(sanitized.split())),
         )
 
     @classmethod
     def validate_file_path(cls, requested_path: str | Path, base_directory: str | Path) -> Path:
-        """Verify that a path remains within an allowed base directory (anti-traversal)."""
+        """Verify that a path remains within an allowed base directory (anti-traversal).
+
+        ``resolve()`` follows symlinks before the containment check, so a
+        symlink planted inside the base directory that points outside it is
+        rejected. Note the inherent TOCTOU residual: a path swapped between
+        validation and use is not detected here; callers handling hostile
+        directories should re-check or open with O_NOFOLLOW.
+        """
+        if not str(requested_path).strip():
+            raise ValueError("Path cannot be empty")
         base = Path(base_directory).resolve()
         target = (base / requested_path).resolve()
 
@@ -98,22 +128,48 @@ class InputValidator:
 
     @classmethod
     def validate_url(cls, url: str, allowed_domains: set[str]) -> str:
-        """Validate URL to prevent SSRF and DNS rebinding."""
+        """Validate URL to prevent SSRF and DNS rebinding.
+
+        RESIDUAL RISK (TOCTOU): this validates a DNS resolution at check
+        time only. A caller that afterwards re-resolves the hostname can be
+        rebound to a different (e.g. private) address. Fetchers should pin
+        the connection to a validated IP (with correct SNI/Host) or
+        re-validate at connect time. This helper is therefore a first
+        filter, not a complete SSRF defence on its own.
+        """
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
             raise ValueError(f"Blocked URL scheme: {parsed.scheme}")
+
+        # Embedded credentials (https://good:pass@host/) only serve to
+        # disguise the real destination in logs and must never be allowed.
+        if parsed.username or parsed.password:
+            raise ValueError("URLs with embedded credentials are blocked")
 
         hostname = parsed.hostname
         if not hostname:
             raise ValueError("URL is missing a hostname")
 
-        if hostname not in allowed_domains:
+        # Normalize: lowercase, strip a single trailing root dot, IDNA-encode
+        # so Unicode look-alike hostnames cannot slip past the allowlist.
+        try:
+            hostname = hostname.lower().rstrip(".").encode("idna").decode("ascii")
+        except (UnicodeError, ValueError) as exc:
+            raise ValueError(f"Invalid hostname: {hostname}") from exc
+
+        allowed = {d.lower().rstrip(".").encode("idna").decode("ascii") for d in allowed_domains}
+        if hostname not in allowed:
             raise ValueError(f"Blocked domain: {hostname}. Allowed: {allowed_domains}")
+
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError as exc:
+            raise ValueError(f"Invalid port in URL: {exc}") from exc
 
         try:
             addr_infos = socket.getaddrinfo(
                 hostname,
-                parsed.port or (443 if parsed.scheme == "https" else 80),
+                port,
                 socket.AF_UNSPEC,
                 socket.SOCK_STREAM,
             )
@@ -129,8 +185,14 @@ class InputValidator:
             ip_str = sockaddr[0]
             ip = ipaddress.ip_address(ip_str)
 
+            # is_global is the fail-closed test: it is False for private,
+            # loopback, link-local, reserved, multicast, unspecified,
+            # documentation ranges AND the CGNAT shared space 100.64.0.0/10
+            # (which Python reports as is_private=False). The explicit
+            # property checks are kept as belt-and-braces.
             if (
-                ip.is_private
+                not ip.is_global
+                or ip.is_private
                 or ip.is_loopback
                 or ip.is_link_local
                 or ip.is_reserved

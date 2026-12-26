@@ -89,22 +89,36 @@ class RFCLoader:
         "this memo",
     )
 
+    # RFC texts are ~50-250 KiB. Refusing multi-megabyte inputs prevents a
+    # planted huge .txt from exhausting memory (OOM) during ingestion.
+    MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+
     def __init__(self, strip_boilerplate: bool = True) -> None:
         self.strip_boilerplate = strip_boilerplate
 
     def load_directory(self, source_dir: Path) -> list[Document]:
-        """Load all .txt RFC files from a directory."""
+        """Load all .txt RFC files from a directory.
+
+        Each candidate is resolved (symlinks followed) and must remain
+        inside the resolved source directory; a symlink planted in the
+        source tree pointing outside it is skipped, not read.
+        """
         if not source_dir.exists():
             raise FileNotFoundError(f"Source directory not found: {source_dir}")
 
-        txt_files = sorted(source_dir.glob("*.txt"))
+        base = source_dir.resolve()
+        txt_files = sorted(base.glob("*.txt"))
         if not txt_files:
             logger.warning("No .txt files found in %s", source_dir)
             return []
 
         documents: list[Document] = []
         for filepath in txt_files:
+            safe_name = str(filepath.name).replace("\n", " ").replace("\r", " ")
             try:
+                if not filepath.resolve().is_relative_to(base):
+                    logger.warning("Skipping %s: resolves outside the source directory", safe_name)
+                    continue
                 doc = self.load_file(filepath)
                 documents.append(doc)
                 logger.info(
@@ -114,7 +128,7 @@ class RFCLoader:
                     len(doc.raw_text),
                 )
             except (OSError, UnicodeDecodeError, ValueError) as exc:
-                logger.error("Failed to load %s: %s", filepath.name, exc)
+                logger.error("Failed to load %s: %s", safe_name, exc)
                 continue
 
         logger.info("Loaded %d/%d RFCs", len(documents), len(txt_files))
@@ -122,6 +136,11 @@ class RFCLoader:
 
     def load_file(self, filepath: Path) -> Document:
         """Load and parse a single RFC text file."""
+        if filepath.stat().st_size > self.MAX_FILE_SIZE_BYTES:
+            raise ValueError(
+                f"File exceeds maximum allowed size of {self.MAX_FILE_SIZE_BYTES} bytes: "
+                f"{filepath.name}"
+            )
         raw_content = filepath.read_text(encoding="utf-8", errors="replace")
 
         rfc_number = self._extract_rfc_number(raw_content, filepath)
