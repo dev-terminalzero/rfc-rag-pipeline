@@ -39,6 +39,10 @@ class SentenceTransformerEmbedder:
         batch_size: int = 32,
         normalize: bool = True,
     ) -> None:
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise ValueError("model_name must be a non-empty string")
+        if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
         self.model_name = model_name
         self.batch_size = batch_size
         self.normalize = normalize

@@ -261,6 +261,7 @@ class TestMeteorjsonMigration:
         }
         result = subprocess.run(
             [sys.executable, "-S", "-c", code],
+            check=False,
             capture_output=True,
             text=True,
             env=env,

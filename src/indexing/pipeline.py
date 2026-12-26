@@ -39,11 +39,13 @@ class IndexingPipeline:
     def __init__(self, config: PipelineConfig | None = None) -> None:
         self.config = config or PipelineConfig()
 
-        self.loader = RFCLoader()
+        self.loader = RFCLoader(
+            strip_boilerplate=self.config.ingestion.strip_boilerplate,
+            supported_extensions=self.config.ingestion.supported_extensions,
+        )
         self.chunker = RFCStructuralChunker(
             max_chunk_tokens=self.config.ingestion.max_chunk_tokens,
             chunk_overlap_tokens=self.config.ingestion.chunk_overlap_tokens,
-            min_chunk_tokens=self.config.ingestion.min_chunk_tokens,
             strip_boilerplate=self.config.ingestion.strip_boilerplate,
             strip_references=self.config.ingestion.strip_references,
             preserve_code_blocks=self.config.ingestion.preserve_code_blocks,
@@ -73,18 +75,62 @@ class IndexingPipeline:
     # Incremental indexing helpers
     # ------------------------------------------------------------------
 
+    # Reserved manifest key holding the indexing-config fingerprint (see
+    # _config_fingerprint). Manifests written before this key existed
+    # simply never match and trigger one full re-index — the safe outcome.
+    _FINGERPRINT_KEY = "__config_fingerprint__"
+
+    def _config_fingerprint(self) -> str:
+        """Hash every config value that changes the *content* of the index.
+
+        The file-hash manifest alone cannot detect configuration changes:
+        swapping the embedding model or chunking parameters with unchanged
+        sources would otherwise be treated as "unchanged" and keep serving
+        stale chunks/embeddings built under the old configuration.
+        """
+        payload = {
+            "ingestion": {
+                "supported_extensions": list(self.config.ingestion.supported_extensions),
+                "max_chunk_tokens": self.config.ingestion.max_chunk_tokens,
+                "chunk_overlap_tokens": self.config.ingestion.chunk_overlap_tokens,
+                "strip_boilerplate": self.config.ingestion.strip_boilerplate,
+                "strip_references": self.config.ingestion.strip_references,
+                "preserve_code_blocks": self.config.ingestion.preserve_code_blocks,
+            },
+            "indexing": {
+                "embedding_model": self.config.indexing.embedding_model,
+                "embedding_dimensions": self.config.indexing.embedding_dimensions,
+                "collection_name": self.config.indexing.collection_name,
+            },
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
     def _compute_manifest(self, source_dir: Path) -> dict[str, str]:
-        """Compute SHA-256 hash for each .txt file in source_dir."""
+        """Compute SHA-256 hash for each supported file in source_dir."""
         manifest: dict[str, str] = {}
         if not source_dir.exists():
             return manifest
-        for path in sorted(source_dir.glob("*.txt")):
-            # Same ceiling the loader enforces; hashing happens before
-            # loading, so the unbounded read must be guarded here too.
-            if path.stat().st_size > RFCLoader.MAX_FILE_SIZE_BYTES:
-                logger.warning("Skipping oversized file in manifest: %s", path.name)
+        candidates = sorted(
+            {
+                p
+                for ext in self.config.ingestion.supported_extensions
+                for p in source_dir.glob(f"*{ext}")
+            }
+        )
+        for path in candidates:
+            try:
+                size = path.stat().st_size
+                # Same ceiling the loader enforces; hashing happens before
+                # loading, so the unbounded read must be guarded here too.
+                if size > RFCLoader.MAX_FILE_SIZE_BYTES:
+                    logger.warning("Skipping oversized file in manifest: %s", path.name)
+                    continue
+                content_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as exc:
+                # Vanished/unreadable between glob and read: skip it here;
+                # the loader surfaces the definitive error in Phase 1.
+                logger.warning("Skipping unreadable file in manifest: %s (%s)", path.name, exc)
                 continue
-            content_hash = hashlib.sha256(path.read_bytes()).hexdigest()
             manifest[path.name] = content_hash
         return manifest
 
@@ -120,9 +166,22 @@ class IndexingPipeline:
         )
 
     def _load_existing_index(self) -> bool:
-        """Load the saved BM25 index and check that both stores still match."""
-        self.bm25_index.load(self.bm25_path)
-        count = self.bm25_index.count() if self.bm25_path.exists() else 0
+        """Load the saved BM25 index and check that both stores still match.
+
+        A corrupt/unreadable BM25 file returns False (full re-index)
+        rather than propagating: this path runs inside the incremental
+        "unchanged?" check, and crashing there would make a corrupt index
+        unrecoverable without manual file deletion. (The manifest path
+        already degrades the same way.)
+        """
+        if not self.bm25_path.exists():
+            return False
+        try:
+            self.bm25_index.load(self.bm25_path)
+        except (ValueError, OSError) as exc:
+            logger.warning("Existing BM25 index unreadable; forcing re-index: %s", exc)
+            return False
+        count = self.bm25_index.count()
         return count > 0 and count == self.vector_store.count()
 
     # ------------------------------------------------------------------
@@ -144,13 +203,16 @@ class IndexingPipeline:
         """
         logger.info("Starting indexing pipeline for %s", source_dir)
 
-        # Phase 0: Incremental check via content hashes
+        # Phase 0: Incremental check via content hashes + config fingerprint
         current_manifest = self._compute_manifest(source_dir)
         previous_manifest = self._load_manifest()
+        previous_fingerprint = previous_manifest.pop(self._FINGERPRINT_KEY, None)
+        current_fingerprint = self._config_fingerprint()
 
         if (
             current_manifest
             and current_manifest == previous_manifest
+            and previous_fingerprint == current_fingerprint
             and self._load_existing_index()
         ):
             logger.info("No source file changes detected; skipping re-index")
@@ -193,6 +255,14 @@ class IndexingPipeline:
                 f"Embedding count ({len(embeddings)}) != chunk count ({len(all_chunks)})"
             )
 
+        if embeddings and len(embeddings[0]) != self.config.indexing.embedding_dimensions:
+            raise ValueError(
+                f"Embedding dimension ({len(embeddings[0])}) does not match configured "
+                f"embedding_dimensions ({self.config.indexing.embedding_dimensions}) "
+                f"for model {self.config.indexing.embedding_model!r}; "
+                "update IndexingConfig.embedding_dimensions when changing models"
+            )
+
         # Phase 4: Upsert to ChromaDB
         logger.info("Upserting to ChromaDB...")
         self.vector_store.clear()  # drop chunks left over from older sources
@@ -206,7 +276,7 @@ class IndexingPipeline:
         self.bm25_index.save(self.bm25_path)
 
         # Phase 7: Save manifest for next incremental check
-        self._save_manifest(current_manifest)
+        self._save_manifest({**current_manifest, self._FINGERPRINT_KEY: current_fingerprint})
 
         stats: dict[str, int | str] = {
             "status": "indexed",

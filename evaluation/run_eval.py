@@ -13,9 +13,10 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from src.indexing.bm25_index import BM25Index
 from src.indexing.embedder import SentenceTransformerEmbedder
@@ -24,7 +25,9 @@ from src.retrieval.fusion import ReciprocalRankFusion, RetrievedDocument, Scored
 from src.retrieval.hybrid_search import HybridSearchEngine
 from src.retrieval.reranker import CrossEncoderReranker
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-7s | %(message)s")
+# NOTE: no logging.basicConfig at import time — importing this module must
+# not reconfigure the host application's logging. Configuration happens in
+# __main__ below.
 logger = logging.getLogger(__name__)
 
 
@@ -116,8 +119,11 @@ class RAGEvaluator:
             combined_content = " ".join(r.document.content for r in results[:3])
             matched_kw = 0
             for kw in keywords:
-                # Use word-boundary regex to prevent partial substring matches
-                pattern = re.compile(r"\b" + re.escape(kw) + r"\b", re.IGNORECASE)
+                # Word-boundary regex to prevent partial substring matches.
+                # Lookarounds instead of \b...\b: \b after a trailing
+                # non-word character (e.g. keyword "ticket.") never
+                # matches, silently zeroing that keyword's coverage.
+                pattern = re.compile(r"(?<!\w)" + re.escape(kw) + r"(?!\w)", re.IGNORECASE)
                 if pattern.search(combined_content):
                     matched_kw += 1
 
@@ -140,7 +146,7 @@ class RAGEvaluator:
                 f"Evaluation file exceeds maximum allowed size of "
                 f"{self.MAX_EVAL_FILE_BYTES} bytes: {eval_set_path}"
             )
-        with open(eval_set_path, encoding="utf-8") as f:
+        with eval_set_path.open(encoding="utf-8") as f:
             eval_samples: list[dict[str, Any]] = json.load(f)
         required = {"question", "expected_rfc", "expected_sections", "keywords"}
         if not isinstance(eval_samples, list) or any(
@@ -170,7 +176,10 @@ class RAGEvaluator:
         return metrics_list
 
     def _retrieve_dense_only(self, query: str) -> list[ScoredDocument]:
-        emb = self.embedder.embed_batch([query])[0]
+        embeddings = self.embedder.embed_batch([query])
+        if not embeddings:
+            raise ValueError("Embedder returned no embedding for the query")
+        emb = embeddings[0]
         raw = self.vector_store.search(emb, top_k=5)
         return [
             ScoredDocument(document=RetrievedDocument(r[0], r[1], r[2]), score=1.0 - r[3])
@@ -202,7 +211,6 @@ class RAGEvaluator:
         col_mrr = "MRR"
         col_kw = "KW COVERAGE"
         col_lat = "LATENCY"
-        sep = "-" * 80
 
         print("\n" + "=" * 80)
         print(f"{col_strat:<25} | {col_rec:<10} | {col_mrr:<8} | {col_kw:<12} | {col_lat:<10}")
@@ -219,6 +227,7 @@ class RAGEvaluator:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-7s | %(message)s")
     vs = ChromaVectorStore(Path("chroma_data"))
     bm = BM25Index()
     bm.load(Path("bm25_index.json"))

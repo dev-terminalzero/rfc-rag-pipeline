@@ -162,6 +162,12 @@ class TestIncrementalIndexing:
 
         def run() -> tuple[IndexingPipeline, dict[str, int | str]]:
             pipeline = self._make_pipeline(tmp_path)
+            # Fake 2-dim embeddings: align the configured expectation so
+            # the pipeline's dimension guard validates the mock honestly.
+            pipeline.config = replace(
+                pipeline.config,
+                indexing=replace(pipeline.config.indexing, embedding_dimensions=2),
+            )
             pipeline.embedder.embed_batch = lambda texts: [[1.0, 0.0] for _ in texts]  # type: ignore[method-assign]
             return pipeline, pipeline.run(source)
 

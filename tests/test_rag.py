@@ -1,9 +1,7 @@
-import pytest
 import os
-import sys
-import json
 
-from src.rag_engine import TextChunker, MockVectorStore, RAGPipeline
+from src.rag_engine import MockVectorStore, RAGPipeline, TextChunker
+
 
 class TestRFCRAGPipeline:
     """SRE & QA Integration Test Suite for RFC RAG Engine."""
@@ -45,10 +43,12 @@ class TestRFCRAGPipeline:
     def test_vector_store_relevance_scoring(self):
         """Verify vector store ranks documents by query term similarity."""
         store = MockVectorStore()
-        store.add_documents([
-            {"id": "c1", "text": "BGP routing protocol RFC 4271"},
-            {"id": "c2", "text": "TCP transmission control protocol RFC 793"}
-        ])
+        store.add_documents(
+            [
+                {"id": "c1", "text": "BGP routing protocol RFC 4271"},
+                {"id": "c2", "text": "TCP transmission control protocol RFC 793"},
+            ]
+        )
         results = store.search("TCP protocol", top_k=2)
         assert len(results) == 2
         assert results[0]["id"] == "c2"

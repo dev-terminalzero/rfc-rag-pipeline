@@ -40,8 +40,8 @@ class ReciprocalRankFusion:
     """
 
     def __init__(self, k: int = 60) -> None:
-        if k < 1:
-            raise ValueError(f"RRF smoothing constant k must be >= 1, got {k}")
+        if not isinstance(k, int) or isinstance(k, bool) or k < 1:
+            raise ValueError(f"RRF smoothing constant k must be a positive integer, got {k!r}")
         self.k = k
 
     def fuse(

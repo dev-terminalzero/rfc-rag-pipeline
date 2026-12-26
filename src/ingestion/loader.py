@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.config import normalize_extensions
+
 logger = logging.getLogger(__name__)
 
 
@@ -93,11 +95,20 @@ class RFCLoader:
     # planted huge .txt from exhausting memory (OOM) during ingestion.
     MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 
-    def __init__(self, strip_boilerplate: bool = True) -> None:
+    def __init__(
+        self,
+        strip_boilerplate: bool = True,
+        supported_extensions: tuple[str, ...] = (".txt",),
+    ) -> None:
         self.strip_boilerplate = strip_boilerplate
+        # Normalization is single-sourced in config (the extension list
+        # normally originates from IngestionConfig.supported_extensions,
+        # which the indexing pipeline forwards — previously it was dead
+        # config and the loader hardcoded "*.txt").
+        self.supported_extensions = normalize_extensions(supported_extensions)
 
     def load_directory(self, source_dir: Path) -> list[Document]:
-        """Load all .txt RFC files from a directory.
+        """Load all supported-extension RFC files from a directory.
 
         Each candidate is resolved (symlinks followed) and must remain
         inside the resolved source directory; a symlink planted in the
@@ -107,9 +118,13 @@ class RFCLoader:
             raise FileNotFoundError(f"Source directory not found: {source_dir}")
 
         base = source_dir.resolve()
-        txt_files = sorted(base.glob("*.txt"))
+        txt_files = sorted({p for ext in self.supported_extensions for p in base.glob(f"*{ext}")})
         if not txt_files:
-            logger.warning("No .txt files found in %s", source_dir)
+            logger.warning(
+                "No files with extensions %s found in %s",
+                self.supported_extensions,
+                source_dir,
+            )
             return []
 
         documents: list[Document] = []

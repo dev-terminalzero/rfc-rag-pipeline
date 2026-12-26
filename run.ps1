@@ -12,16 +12,16 @@ switch ($Command) {
     }
     "lint" {
         Write-Host "==> Running ruff linter..." -ForegroundColor Cyan
-        python -m ruff check src/ tests/
+        python -m ruff check src/ tests/ evaluation/
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Write-Host "==> Running ruff format check..." -ForegroundColor Cyan
-        python -m ruff format --check src/ tests/
+        python -m ruff format --check src/ tests/ evaluation/
         exit $LASTEXITCODE
     }
     "format" {
         Write-Host "==> Formatting code with ruff..." -ForegroundColor Cyan
-        python -m ruff format src/ tests/
-        python -m ruff check --fix src/ tests/
+        python -m ruff format src/ tests/ evaluation/
+        python -m ruff check --fix src/ tests/ evaluation/
         exit $LASTEXITCODE
     }
     "typecheck" {

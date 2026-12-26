@@ -1,4 +1,4 @@
-# ADR-001: Retrieval Bias in Hybrid Search
+# ADR 0005: Retrieval Bias in Hybrid Search
 
 ## Status
 
