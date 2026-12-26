@@ -192,3 +192,36 @@ class TestIncrementalIndexing:
 
         pipeline.clear()
         assert not pipeline.manifest_path.exists()
+
+    def test_fingerprint_stable_for_same_config(self, tmp_path: Path) -> None:
+        """Identical configs produce identical fingerprints (no false invalidation)."""
+        a = self._make_pipeline(tmp_path / "a")
+        b = self._make_pipeline(tmp_path / "b")
+        assert a._config_fingerprint() == b._config_fingerprint()
+
+    def test_fingerprint_changes_with_code_min_indent(self, tmp_path: Path) -> None:
+        """Changing only code_min_indent must invalidate the incremental skip.
+
+        Regression: the fingerprint payload omitted code_min_indent (and
+        code_ceiling_multiplier), so a config-only threshold change would
+        serve a stale index whose chunks were built under the old threshold.
+        """
+        base = self._make_pipeline(tmp_path)
+        changed = IndexingPipeline(
+            config=replace(
+                base.config,
+                ingestion=replace(base.config.ingestion, code_min_indent=3),
+            )
+        )
+        assert base._config_fingerprint() != changed._config_fingerprint()
+
+    def test_fingerprint_changes_with_code_ceiling_multiplier(self, tmp_path: Path) -> None:
+        """Changing only code_ceiling_multiplier must invalidate the skip."""
+        base = self._make_pipeline(tmp_path)
+        changed = IndexingPipeline(
+            config=replace(
+                base.config,
+                ingestion=replace(base.config.ingestion, code_ceiling_multiplier=8),
+            )
+        )
+        assert base._config_fingerprint() != changed._config_fingerprint()
