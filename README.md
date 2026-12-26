@@ -2,7 +2,8 @@
 
 [![CI Pipeline](https://github.com/dev-terminalzero/rfc-rag-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-terminalzero/rfc-rag-pipeline/actions/workflows/ci.yml)
 [![Governance](https://img.shields.io/badge/Governance-PMBOK%20%2F%20IEEE%20WBS-blue?style=flat-square)](docs/WBS.md)
-AI Infrastructure system implementing Retrieval-Augmented Generation (RAG) over technical IETF RFC documentation using BM25 Okapi lexical ranking, ChromaDB vector embedding storage, structural chunking, and hybrid search fusion.
+
+- AI Infrastructure system implementing Retrieval-Augmented Generation (RAG) over technical IETF RFC documentation using BM25 Okapi lexical ranking, ChromaDB vector embedding storage, structural chunking, and hybrid search fusion.
 
 ---
 
