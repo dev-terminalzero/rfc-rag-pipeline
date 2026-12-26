@@ -98,6 +98,12 @@ class IndexingPipeline:
                 "strip_boilerplate": self.config.ingestion.strip_boilerplate,
                 "strip_references": self.config.ingestion.strip_references,
                 "preserve_code_blocks": self.config.ingestion.preserve_code_blocks,
+                # Both parameters change chunk boundaries (code-block
+                # preservation ceiling and code-indent threshold); omitting
+                # them made the incremental skip serve a stale index built
+                # under different chunking after a config-only change.
+                "code_ceiling_multiplier": self.config.ingestion.code_ceiling_multiplier,
+                "code_min_indent": self.config.ingestion.code_min_indent,
             },
             "indexing": {
                 "embedding_model": self.config.indexing.embedding_model,
