@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from src.indexing.bm25_index import BM25Index
 from src.indexing.embedder import SentenceTransformerEmbedder
 from src.ingestion.chunker import BlockType, Chunk
@@ -27,6 +29,7 @@ def make_chunk(chunk_id: str, content: str, rfc_number: int = 8446) -> Chunk:
 
 
 class TestSentenceTransformerEmbedder:
+    @pytest.mark.needs_model_download
     def test_embed_batch_returns_correct_dimensions(self) -> None:
         embedder = SentenceTransformerEmbedder(
             model_name="sentence-transformers/all-MiniLM-L6-v2",
@@ -42,6 +45,7 @@ class TestSentenceTransformerEmbedder:
         embeddings = embedder.embed_batch([])
         assert embeddings == []
 
+    @pytest.mark.needs_model_download
     def test_embed_batch_normalized_vectors(self) -> None:
         embedder = SentenceTransformerEmbedder(normalize=True)
         texts = ["Test normalization"]

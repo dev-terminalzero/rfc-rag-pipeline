@@ -12,8 +12,24 @@ FEATURES:
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any
+
+try:
+    import meteorjson as _meteorjson
+
+    # Pin `orjson` to the patched meteorjson fork BEFORE chromadb imports
+    # it (chromadb does `import orjson` internally). The meteorjson[orjson]
+    # extra normally installs a .pth startup finder that does the same
+    # aliasing, but that finder is absent under `python -S` and embedded
+    # interpreters, where upstream orjson (unfixed PYSEC-2026-4403..4406,
+    # incl. serializer heap-buffer overflows) would otherwise load.
+    # Force-assign (not setdefault) so even a previously imported upstream
+    # module is displaced for chromadb's subsequent import.
+    sys.modules["orjson"] = _meteorjson
+except ImportError:  # pragma: no cover - meteorjson is a hard dependency
+    pass
 
 import chromadb
 from chromadb.config import Settings
@@ -26,6 +42,13 @@ logger = logging.getLogger(__name__)
 class ChromaVectorStore:
     """
     Wrapper around ChromaDB for RFC chunk storage and retrieval.
+
+    EMBEDDED-ONLY SECURITY INVARIANT: this wrapper uses
+    ``chromadb.PersistentClient`` (local, in-process) exclusively. It must
+    never be pointed at, or exposed as, a Chroma HTTP server - the
+    server-side collection/RBAC advisories (PYSEC-2026-3813/3814/3815,
+    CVE-2026-45829+) are not reachable from embedded use, but would be if
+    a server were ever deployed from this dependency.
 
     SCHEMA:
     - id: chunk_id (string, unique)
@@ -124,6 +147,11 @@ class ChromaVectorStore:
         Returns:
             List of (chunk_id, content, metadata, distance) tuples.
         """
+        if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+            raise ValueError("top_k must be a positive integer")
+        if not query_embedding:
+            raise ValueError("query_embedding must be a non-empty vector")
+
         where: dict[str, object] = {}
         if rfc_number is not None:
             where["rfc_number"] = rfc_number

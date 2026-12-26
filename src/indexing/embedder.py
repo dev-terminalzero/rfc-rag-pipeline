@@ -7,8 +7,9 @@ pluggable backend support (local models or OpenAI API).
 
 from __future__ import annotations
 
+import inspect
 import logging
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -50,7 +51,13 @@ class SentenceTransformerEmbedder:
             from sentence_transformers import SentenceTransformer
 
             logger.info("Loading embedding model: %s", self.model_name)
-            self._model = SentenceTransformer(self.model_name)
+            # Refuse remote-code model repos explicitly (when supported):
+            # a model name from config must only ever load weights/config,
+            # never execute code shipped in a model repository.
+            kwargs: dict[str, Any] = {}
+            if "trust_remote_code" in inspect.signature(SentenceTransformer.__init__).parameters:
+                kwargs["trust_remote_code"] = False
+            self._model = SentenceTransformer(self.model_name, **kwargs)
             logger.info("Embedding model loaded successfully")
         return self._model
 

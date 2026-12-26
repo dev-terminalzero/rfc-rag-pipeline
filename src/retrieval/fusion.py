@@ -59,6 +59,10 @@ class ReciprocalRankFusion:
         Returns:
             List of ScoredDocument sorted by descending RRF score.
         """
+        if top_k is not None and (
+            not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1
+        ):
+            raise ValueError("top_k must be a positive integer or None")
         if not ranked_lists:
             return []
 

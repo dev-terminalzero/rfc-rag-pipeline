@@ -8,19 +8,27 @@ on:
   schedule:
     - cron: "0 4 * * 1" # Weekly automated scan every Monday at 04:00 UTC
 
+# Least privilege: audit jobs only ever read the repository.
+permissions:
+  contents: read
+
 jobs:
   security-audit:
     name: SAST, Secret Scanning & Dependency Audit
     runs-on: ubuntu-latest
 
     steps:
+      # Actions are pinned to full commit SHAs (tag comment retained):
+      # a mutable tag/branch ref such as @main or @v4 can be repointed
+      # upstream and would execute arbitrary code with this repo's token.
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
 
@@ -29,8 +37,22 @@ jobs:
           python -m pip install --upgrade pip "setuptools>=84.1.0"
           pip install -e ".[dev]"
 
+      # chromadb depends on upstream orjson (unfixed RCE-class advisories
+      # PYSEC-2026-4403..4406). The project uses meteorjson[orjson] instead:
+      # its startup finder aliases `import orjson` to meteorjson, uv
+      # resolution excludes orjson entirely ([tool.uv] in pyproject.toml),
+      # and src/indexing/vector_store.py pins sys.modules["orjson"] again
+      # before importing chromadb. pip has no transitive-exclude, so pip
+      # installs leave a dormant upstream copy that is never imported;
+      # remove it here so the installed-tree audit below reflects the
+      # shipped runtime. (pip users: `pip uninstall orjson` after install.)
+      # The editable project stub is also removed: it is not on PyPI, and
+      # strict environment auditing fails on any non-PyPI distribution.
+      - name: Remove dormant orjson and editable stub for installed-tree audit
+        run: pip uninstall -y orjson rfc-rag-pipeline
+
       - name: TruffleHog Secret Scanner
-        uses: trufflesecurity/trufflehog@main
+        uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9
         with:
           extra_args: --only-verified
 
@@ -40,18 +62,26 @@ jobs:
 
       - name: Pip-Audit Dependency Vulnerability Scan
         # --exclude-editable skips this project, which is not on PyPI.
-        # Ignored advisories had no patched release as of 2026-12-26:
-        #   chromadb (311, 3813-3815): Chroma server flaws; this project only uses
-        #     the embedded PersistentClient.
-        #   orjson (4403-4406): installed by chromadb; remove once a fix is released.
+        # The only ignored advisories had no patched release as of
+        # 2026-12-26 and are NOT reachable from this project's usage
+        # (embedded ChromaDB client only, never a Chroma server). See
+        # docs/security-audit-2026-12-26.md.
+        #   Re-check weekly (scheduled run above); remove each ignore as
+        #   soon as a fixed release exists, and drop the exact-pin
+        #   chromadb==0.6.3 in pyproject.toml at the same time.
+        #   chromadb (3813-3815): Chroma *server* authz flaws; embedded only.
+        #     (311 / CVE-2026-45829 no longer applies: chromadb capped <1.0.)
+        #   orjson (4403-4406): GONE from the installed tree — migrated to
+        #     the patched meteorjson fork (see uninstall step above). No
+        #     ignores needed; if orjson is installed again this audit FAILS.
+        # Method note: environment mode audits exactly the installed tree.
+        # A requirements-file audit (`-r`) re-resolves transitive deps from
+        # PyPI metadata in pip-audit 2.10.x (verified: `--no-deps` still
+        # audits 88 packages for chromadb==0.6.3 alone), which would
+        # resurrect upstream orjson via chromadb's metadata even though it
+        # is uninstalled and never imported at runtime.
         run: |
-          pip freeze --all --exclude-editable > "$RUNNER_TEMP/requirements.txt"
-          pip-audit --strict --no-deps -r "$RUNNER_TEMP/requirements.txt" \
-            --ignore-vuln PYSEC-2026-311 \
+          pip-audit --strict \
             --ignore-vuln PYSEC-2026-3813 \
             --ignore-vuln PYSEC-2026-3814 \
-            --ignore-vuln PYSEC-2026-3815 \
-            --ignore-vuln PYSEC-2026-4403 \
-            --ignore-vuln PYSEC-2026-4404 \
-            --ignore-vuln PYSEC-2026-4405 \
-            --ignore-vuln PYSEC-2026-4406
+            --ignore-vuln PYSEC-2026-3815

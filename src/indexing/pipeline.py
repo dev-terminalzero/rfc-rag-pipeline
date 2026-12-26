@@ -79,15 +79,37 @@ class IndexingPipeline:
         if not source_dir.exists():
             return manifest
         for path in sorted(source_dir.glob("*.txt")):
+            # Same ceiling the loader enforces; hashing happens before
+            # loading, so the unbounded read must be guarded here too.
+            if path.stat().st_size > RFCLoader.MAX_FILE_SIZE_BYTES:
+                logger.warning("Skipping oversized file in manifest: %s", path.name)
+                continue
             content_hash = hashlib.sha256(path.read_bytes()).hexdigest()
             manifest[path.name] = content_hash
         return manifest
 
     def _load_manifest(self) -> dict[str, str]:
-        """Load previously saved manifest from disk."""
+        """Load previously saved manifest from disk.
+
+        A corrupt/tampered manifest is treated as "no manifest" (full
+        re-index) rather than crashing the pipeline or, worse, being
+        trusted for the incremental-skip decision.
+        """
         if not self.manifest_path.exists():
             return {}
-        return json.loads(self.manifest_path.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+        try:
+            if self.manifest_path.stat().st_size > 1024 * 1024:
+                raise ValueError("manifest exceeds maximum allowed size")
+            raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            logger.warning("Ignoring unreadable/corrupt index manifest: %s", exc)
+            return {}
+        if not isinstance(raw, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in raw.items()
+        ):
+            logger.warning("Ignoring index manifest with unexpected schema")
+            return {}
+        return raw
 
     def _save_manifest(self, manifest: dict[str, str]) -> None:
         """Persist manifest to disk."""

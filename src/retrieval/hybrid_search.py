@@ -68,10 +68,14 @@ class HybridSearchEngine:
         Returns:
             List of final ranked ScoredDocument objects.
         """
+        if top_k is not None and (
+            not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1
+        ):
+            raise ValueError("top_k must be a positive integer or None")
         if not query.strip():
             return []
 
-        final_k = top_k or self.config.rerank_top_k
+        final_k = self.config.rerank_top_k if top_k is None else top_k
 
         # Stage 1: Dense Retrieval
         query_embeddings = self.embedder.embed_batch([query])

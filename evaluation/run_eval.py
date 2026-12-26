@@ -101,7 +101,9 @@ class RAGEvaluator:
                 item_rfc = meta.get("rfc_number")
                 item_sec = str(meta.get("section_number", ""))
 
-                if item_rfc == exp_rfc and any(is_section_match(item_sec, sec) for sec in exp_sections):
+                if item_rfc == exp_rfc and any(
+                    is_section_match(item_sec, sec) for sec in exp_sections
+                ):
                     hit_found = True
                     if hit_rank == 0:
                         hit_rank = rank
@@ -130,9 +132,24 @@ class RAGEvaluator:
             avg_latency_ms=round(sum(latencies) / n, 2),
         )
 
+    MAX_EVAL_FILE_BYTES = 5 * 1024 * 1024
+
     def run_benchmark(self, eval_set_path: Path) -> list[StrategyMetrics]:
+        if eval_set_path.stat().st_size > self.MAX_EVAL_FILE_BYTES:
+            raise ValueError(
+                f"Evaluation file exceeds maximum allowed size of "
+                f"{self.MAX_EVAL_FILE_BYTES} bytes: {eval_set_path}"
+            )
         with open(eval_set_path, encoding="utf-8") as f:
             eval_samples: list[dict[str, Any]] = json.load(f)
+        required = {"question", "expected_rfc", "expected_sections", "keywords"}
+        if not isinstance(eval_samples, list) or any(
+            not isinstance(s, dict) or not required.issubset(s) for s in eval_samples
+        ):
+            raise ValueError(
+                "Malformed evaluation set: expected a list of samples each "
+                f"containing {sorted(required)}"
+            )
 
         logger.info("Loaded %d golden evaluation samples", len(eval_samples))
 
@@ -163,16 +180,19 @@ class RAGEvaluator:
     def _retrieve_sparse_only(self, query: str) -> list[ScoredDocument]:
         raw = self.bm25_index.search(query, top_k=5)
         return [
-            ScoredDocument(document=RetrievedDocument(r[0], r[1], r[2]), score=r[3])
-            for r in raw
+            ScoredDocument(document=RetrievedDocument(r[0], r[1], r[2]), score=r[3]) for r in raw
         ]
 
     def _retrieve_hybrid_rrf(self, query: str) -> list[ScoredDocument]:
-        engine = HybridSearchEngine(self.vector_store, self.bm25_index, self.embedder, reranker=None)
+        engine = HybridSearchEngine(
+            self.vector_store, self.bm25_index, self.embedder, reranker=None
+        )
         return engine.search(query, top_k=5)
 
     def _retrieve_hybrid_rerank(self, query: str) -> list[ScoredDocument]:
-        engine = HybridSearchEngine(self.vector_store, self.bm25_index, self.embedder, reranker=self.reranker)
+        engine = HybridSearchEngine(
+            self.vector_store, self.bm25_index, self.embedder, reranker=self.reranker
+        )
         return engine.search(query, top_k=5)
 
     @staticmethod

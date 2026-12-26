@@ -32,6 +32,10 @@ class BM25Index:
 
     _TOKEN_RE = re.compile(r"\b[a-z0-9]+\b")
 
+    # Generous ceiling (real indices for the bundled RFCs are a few MB);
+    # prevents a planted multi-GB JSON from exhausting memory on load.
+    MAX_INDEX_SIZE_BYTES = 100 * 1024 * 1024
+
     def __init__(self) -> None:
         self._bm25: Any = None
         self._doc_ids: list[str] = []
@@ -94,6 +98,10 @@ class BM25Index:
         Returns:
             List of (chunk_id, content, metadata, score) tuples.
         """
+        if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+            # top_k=0/-N would slice argsort() into "return everything"
+            # (arr[-0:] is arr[0:]), leaking the full index.
+            raise ValueError("top_k must be a positive integer")
         if self._bm25 is None:
             logger.warning("BM25 index not built")
             return []
@@ -123,14 +131,51 @@ class BM25Index:
         logger.info("BM25 index saved to %s", path)
 
     def load(self, path: Path) -> None:
-        """Load BM25 index from disk (JSON, rebuilds BM25Okapi)."""
+        """Load BM25 index from disk (JSON, rebuilds BM25Okapi).
+
+        Raises:
+            ValueError: If the file is oversized, is not valid JSON, or
+                does not match the expected schema. Corrupt input fails
+                closed with a clear error instead of a raw
+                KeyError/TypeError from deep inside the loader.
+        """
         if not path.exists():
             logger.warning("BM25 index file not found: %s", path)
             return
 
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        self._doc_ids = raw["doc_ids"]
-        self._doc_map = {k: (v[0], v[1]) for k, v in raw["doc_map"].items()}
+        if path.stat().st_size > self.MAX_INDEX_SIZE_BYTES:
+            raise ValueError(
+                f"BM25 index exceeds maximum allowed size of "
+                f"{self.MAX_INDEX_SIZE_BYTES} bytes: {path}"
+            )
+
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Corrupt BM25 index file (invalid JSON): {path}") from exc
+
+        if not isinstance(raw, dict):
+            raise ValueError("Corrupt BM25 index file: top level must be a JSON object")
+        doc_ids = raw.get("doc_ids")
+        doc_map_raw = raw.get("doc_map")
+        if not isinstance(doc_ids, list) or not all(isinstance(d, str) for d in doc_ids):
+            raise ValueError("Corrupt BM25 index file: 'doc_ids' must be a list of strings")
+        if not isinstance(doc_map_raw, dict):
+            raise ValueError("Corrupt BM25 index file: 'doc_map' must be a JSON object")
+        if len(doc_ids) != len(set(doc_ids)) or set(doc_ids) != set(doc_map_raw):
+            raise ValueError("Corrupt BM25 index file: doc_ids/doc_map mismatch")
+        for key, value in doc_map_raw.items():
+            if (
+                not isinstance(key, str)
+                or not isinstance(value, list)
+                or len(value) != 2
+                or not isinstance(value[0], str)
+                or not isinstance(value[1], dict)
+            ):
+                raise ValueError(f"Corrupt BM25 index file: malformed entry for {key!r}")
+
+        self._doc_ids = doc_ids
+        self._doc_map = {k: (v[0], v[1]) for k, v in doc_map_raw.items()}
 
         # Rebuild BM25 from stored content (tokenization is deterministic)
         tokenized = [self._tokenize(self._doc_map[d][0]) for d in self._doc_ids]

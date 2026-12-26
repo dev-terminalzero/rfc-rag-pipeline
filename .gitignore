@@ -32,3 +32,11 @@ chroma_data/
 
 bm25_index.json
 index_manifest.json
+
+# Additional secret material (never commit)
+.env.*
+!.env.example
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*

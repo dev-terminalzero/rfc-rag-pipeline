@@ -40,7 +40,15 @@ class LLMGenerator:
     @property
     def client(self) -> Any:
         if self._client is None:
-            api_key = os.environ.get("OPENAI_API_KEY", "dummy_key_for_testing")
+            api_key = os.environ.get("OPENAI_API_KEY")
+            if not api_key:
+                # Fail closed: never silently substitute a placeholder key,
+                # which previously masked a missing-secret deployment and
+                # sent real prompts to an unauthenticated/failed call.
+                raise RuntimeError(
+                    "OPENAI_API_KEY environment variable is not set; "
+                    "refusing to create an unauthenticated LLM client"
+                )
             self._client = OpenAI(
                 api_key=api_key,
                 timeout=_DEFAULT_TIMEOUT,
@@ -68,11 +76,17 @@ class LLMGenerator:
                 temperature=self.config.temperature,
                 max_tokens=self.config.max_tokens,
             )
-            raw_output = response.choices[0].message.content or ""
-        except APIError as exc:
+            choices = getattr(response, "choices", None) or []
+            raw_output = ""
+            if choices:
+                raw_output = choices[0].message.content or ""
+            if not raw_output:
+                logger.warning("OpenAI returned an empty completion. Using fallback synthesis.")
+                raise ValueError("empty completion")
+        except (APIError, ValueError, IndexError, AttributeError) as exc:
             logger.warning(
-                "OpenAI API call failed after retries (%s). Using fallback synthesis.",
-                exc,
+                "OpenAI generation failed (%s). Using fallback synthesis.",
+                str(exc).replace("\n", " ")[:200],
             )
             raw_output = f"According to RFC context:\n\n{context_docs[0].document.content[:200]}..."
 
