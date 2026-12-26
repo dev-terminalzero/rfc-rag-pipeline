@@ -1,8 +1,7 @@
 # Work Breakdown Structure (WBS)
 
 **Project:** Retrieval-Augmented Generation over IETF RFC Standards (`rfc-rag-pipeline`)  
-**IT Project Manager:** Earl John Plaza  
-**Institution:** Davao Del Norte State College of Panabo (BSIT 3rd Year)  
+**Author & Maintainer:** Earl John Plaza (solo project)  
 **Governance Standard:** PMBOK / IEEE Systems Engineering Standard  
 
 ---
