@@ -148,6 +148,31 @@ class TestIncrementalIndexing:
         result2 = pipeline.run(source)
         assert result2["status"] == "unchanged"
 
+    def test_skip_loads_bm25_and_reindexes_when_stores_are_missing(self, tmp_path: Path) -> None:
+        """A skipped run has a usable BM25 index; a missing store forces re-indexing."""
+        source = tmp_path / "source"
+        source.mkdir()
+        (source / "rfc9999.txt").write_text(
+            "Title: Test RFC\n\n1. Introduction\n\nTest content.\n",
+            encoding="utf-8",
+        )
+
+        def run() -> tuple[IndexingPipeline, dict[str, int | str]]:
+            pipeline = self._make_pipeline(tmp_path)
+            pipeline.embedder.embed_batch = lambda texts: [[1.0, 0.0] for _ in texts]  # type: ignore[method-assign]
+            return pipeline, pipeline.run(source)
+
+        run()
+        pipeline, stats = run()
+        assert stats["status"] == "unchanged"
+        assert stats["bm25_count"] == stats["vector_store_count"] > 0
+
+        pipeline.vector_store.clear()
+        assert run()[1]["status"] == "indexed"
+
+        pipeline.bm25_path.unlink()
+        assert run()[1]["status"] == "indexed"
+
     def test_clear_removes_manifest(self, tmp_path: Path) -> None:
         """clear() deletes the manifest file."""
         pipeline = self._make_pipeline(tmp_path)
