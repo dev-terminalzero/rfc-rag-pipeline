@@ -55,6 +55,10 @@ There is no separate maintenance branch.
 - [`docs/security-audit-2026-12-26.md`](docs/security-audit-2026-12-26.md) —
   full findings register, fixes, residual risks, external-review
   verification, and re-run instructions. Start there before re-auditing.
+- [`docs/dependency-playbook.md`](docs/dependency-playbook.md) — step-by-step
+  procedures for the two trigger-bound dependency actions above (the
+  `meteorjson` successor decision before 2027-05-31, and the ChromaDB pin
+  bump when a patched release lands).
 - Defense-in-depth design rationale: [`docs/adr/0004-defense-in-depth-security.md`](docs/adr/0004-defense-in-depth-security.md).
 
 ## Out of scope / deployment responsibilities
