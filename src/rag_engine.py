@@ -31,7 +31,7 @@ def _validate_top_k(top_k: int) -> int:
 class TextChunker:
     """Sliding-window text chunker for technical RFC standards."""
 
-    def __init__(self, chunk_size: int = 50, overlap: int = 10):
+    def __init__(self, chunk_size: int = 50, overlap: int = 10) -> None:
         if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size < 1:
             raise ValueError("chunk_size must be a positive integer")
         if (
@@ -71,10 +71,10 @@ class TextChunker:
 class MockVectorStore:
     """Vector storage and similarity search engine for RFC document chunks."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.documents: list[dict[str, Any]] = []
 
-    def add_documents(self, docs: list[dict[str, Any]]):
+    def add_documents(self, docs: list[dict[str, Any]]) -> None:
         if not isinstance(docs, list):
             raise TypeError("docs must be a list")
         self.documents.extend(docs)
@@ -102,7 +102,9 @@ class MockVectorStore:
 class RAGPipeline:
     """End-to-end RAG workflow coordinator (legacy/demo; see module warning)."""
 
-    def __init__(self, chunker: TextChunker | None = None, store: MockVectorStore | None = None):
+    def __init__(
+        self, chunker: TextChunker | None = None, store: MockVectorStore | None = None
+    ) -> None:
         self.chunker = chunker or TextChunker()
         self.store = store or MockVectorStore()
 

@@ -102,7 +102,11 @@ class RFCStructuralChunker:
             "authors addresses",
             "authors' addresses",
             "author's address",
-            "iana considerations",
+            # NOTE: "iana considerations" is deliberately NOT boilerplate.
+            # In protocol RFCs (e.g. RFC 9110) it is a normative section
+            # defining registries/values a reader may legitimately query;
+            # classifying it as boilerplate silently dropped it from the
+            # index under the default strip_boilerplate=True.
             "acknowledgements",
             "acknowledgments",
             "contributors",
@@ -121,15 +125,25 @@ class RFCStructuralChunker:
         self,
         max_chunk_tokens: int = 512,
         chunk_overlap_tokens: int = 64,
-        min_chunk_tokens: int = 50,
         strip_boilerplate: bool = True,
         strip_references: bool = False,
         preserve_code_blocks: bool = True,
         token_counter: TokenCounter | None = None,
     ) -> None:
+        if (
+            not isinstance(max_chunk_tokens, int)
+            or isinstance(max_chunk_tokens, bool)
+            or max_chunk_tokens < 1
+        ):
+            raise ValueError("max_chunk_tokens must be a positive integer")
+        if (
+            not isinstance(chunk_overlap_tokens, int)
+            or isinstance(chunk_overlap_tokens, bool)
+            or not 0 <= chunk_overlap_tokens < max_chunk_tokens
+        ):
+            raise ValueError("chunk_overlap_tokens must satisfy 0 <= overlap < max_chunk_tokens")
         self.max_chunk_tokens = max_chunk_tokens
         self.chunk_overlap_tokens = chunk_overlap_tokens
-        self.min_chunk_tokens = min_chunk_tokens
         self.strip_boilerplate = strip_boilerplate
         self.strip_references = strip_references
         self.preserve_code_blocks = preserve_code_blocks

@@ -72,6 +72,8 @@ class HybridSearchEngine:
             not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1
         ):
             raise ValueError("top_k must be a positive integer or None")
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
         if not query.strip():
             return []
 
@@ -79,6 +81,8 @@ class HybridSearchEngine:
 
         # Stage 1: Dense Retrieval
         query_embeddings = self.embedder.embed_batch([query])
+        if not query_embeddings:
+            raise ValueError("Embedder returned no embedding for the query")
         dense_raw = self.vector_store.search(
             query_embedding=query_embeddings[0],
             top_k=self.config.dense_top_k,

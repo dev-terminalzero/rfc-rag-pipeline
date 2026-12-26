@@ -54,7 +54,11 @@ class BM25Index:
             chunks: List of Chunk objects to index.
         """
         if not chunks:
-            logger.warning("No chunks to index for BM25")
+            # Reset prior state: silently keeping the previous index made
+            # build_index([]) a no-op that left stale documents searchable
+            # (and persistable via save()).
+            logger.warning("No chunks to index for BM25; clearing existing index")
+            self.clear()
             return
 
         logger.info("Building BM25 index for %d chunks", len(chunks))
@@ -102,6 +106,8 @@ class BM25Index:
             # top_k=0/-N would slice argsort() into "return everything"
             # (arr[-0:] is arr[0:]), leaking the full index.
             raise ValueError("top_k must be a positive integer")
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
         if self._bm25 is None:
             logger.warning("BM25 index not built")
             return []
@@ -123,6 +129,7 @@ class BM25Index:
 
     def save(self, path: Path) -> None:
         """Persist BM25 index to disk as JSON (no pickle)."""
+        path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "doc_ids": self._doc_ids,
             "doc_map": {k: [v[0], v[1]] for k, v in self._doc_map.items()},
@@ -154,14 +161,16 @@ class BM25Index:
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise ValueError(f"Corrupt BM25 index file (invalid JSON): {path}") from exc
 
+        # Schema mismatches are corrupt *file content* (ValueError), not
+        # programmer type errors — hence no switch to TypeError here.
         if not isinstance(raw, dict):
-            raise ValueError("Corrupt BM25 index file: top level must be a JSON object")
+            raise ValueError("Corrupt BM25 index file: top level must be a JSON object")  # noqa: TRY004
         doc_ids = raw.get("doc_ids")
         doc_map_raw = raw.get("doc_map")
         if not isinstance(doc_ids, list) or not all(isinstance(d, str) for d in doc_ids):
             raise ValueError("Corrupt BM25 index file: 'doc_ids' must be a list of strings")
         if not isinstance(doc_map_raw, dict):
-            raise ValueError("Corrupt BM25 index file: 'doc_map' must be a JSON object")
+            raise ValueError("Corrupt BM25 index file: 'doc_map' must be a JSON object")  # noqa: TRY004
         if len(doc_ids) != len(set(doc_ids)) or set(doc_ids) != set(doc_map_raw):
             raise ValueError("Corrupt BM25 index file: doc_ids/doc_map mismatch")
         for key, value in doc_map_raw.items():
@@ -176,6 +185,13 @@ class BM25Index:
 
         self._doc_ids = doc_ids
         self._doc_map = {k: (v[0], v[1]) for k, v in doc_map_raw.items()}
+
+        if not self._doc_ids:
+            # BM25Okapi([]) divides by corpus size (ZeroDivisionError);
+            # an empty-but-valid file is simply an empty index.
+            self._bm25 = None
+            logger.info("BM25 index loaded: empty index")
+            return
 
         # Rebuild BM25 from stored content (tokenization is deterministic)
         tokenized = [self._tokenize(self._doc_map[d][0]) for d in self._doc_ids]
