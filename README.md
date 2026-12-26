@@ -68,6 +68,18 @@ Windows contributors can use `.\run.ps1 test|lint|format|typecheck|check` instea
 
 ---
 
+## Future Work
+
+The pipeline is complete for its current scope (indexing and hybrid search over the bundled RFC 8446 and RFC 9110 texts in `data/source/`). The following are optional directions for new work, not outstanding fixes — no dates are committed to them:
+
+- **User interface** — a small web UI or CLI demo over `HybridSearchEngine` so users can search and inspect retrieved sections (with metadata/provenance) without writing Python.
+- **Larger corpus** — expand beyond the two bundled RFCs: harvest more plain-text RFCs into `data/source/`, and consider additional input formats (only `.txt` is supported today).
+- **Search features** — e.g. metadata filters (RFC number, section), query rewriting/expansion, and tuning of fusion/reranking weights, validated with `evaluation/run_eval.py` before adopting defaults. (The chunker's `code_min_indent` threshold is already configurable for exactly this kind of A/B experiment — see `docs/qa-check-2026-12-26.md`.)
+
+Date-bound maintenance items — the `meteorjson` successor decision before 2027-05-31 and watching the weekly `pip-audit` for a patched ChromaDB — are tracked in [SECURITY.md](SECURITY.md), which is the single source of truth for them.
+
+---
+
 ## Governance & Institution
 
 - WBS Governance: Formally documented under PMBOK/IEEE standards in docs/WBS.md.
