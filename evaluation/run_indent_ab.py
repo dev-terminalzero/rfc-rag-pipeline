@@ -131,6 +131,9 @@ def run_ab(
     for threshold in thresholds:
         config = build_config(int(threshold), work_dir)
         pipeline = IndexingPipeline(config)
+        # Share the already-loaded embedder: the pipeline constructs its
+        # own internally, which would reload the model on every arm.
+        pipeline.embedder = embedder
         stats = pipeline.run(source_dir)
         logger.info("indent>=%s indexing: %s", threshold, stats)
         evaluator = RAGEvaluator(
