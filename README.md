@@ -3,18 +3,26 @@
 [![CI Pipeline](https://github.com/dev-terminalzero/rfc-rag-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-terminalzero/rfc-rag-pipeline/actions/workflows/ci.yml)
 [![Governance](https://img.shields.io/badge/Governance-PMBOK%20%2F%20IEEE%20WBS-blue?style=flat-square)](docs/WBS.md)
 
-- AI Infrastructure system implementing Retrieval-Augmented Generation (RAG) over technical IETF RFC documentation using BM25 Okapi lexical ranking, ChromaDB vector embedding storage, structural chunking, and hybrid search fusion.
+An AI infrastructure system that implements Retrieval-Augmented Generation (RAG) over technical IETF RFC documentation using BM25 Okapi lexical ranking, ChromaDB vector embedding storage, structural chunking, and hybrid search fusion.
 
 ---
 
 ## Core Components
 
-- `RFCStructuralChunker` — 5-phase structural fragmentation for technical RFC documents (`src/ingestion/chunker.py`)
-- `BM25Index` — Lexical frequency-based document ranking for exact term matching (`src/indexing/bm25_index.py`)
-- `ChromaVectorStore` — Dense semantic vector embedding storage and retrieval (`src/indexing/vector_store.py`)
-- `HybridSearchEngine` — Orchestrates dense + BM25 retrieval, `ReciprocalRankFusion`, and optional cross-encoder reranking (`src/retrieval/hybrid_search.py`)
+- `RFCStructuralChunker`: 5-phase structural fragmentation (parse, classify, filter, merge, split) for technical RFC documents (`src/ingestion/chunker.py`)
+- `BM25Index`: Lexical frequency-based document ranking for exact term matching (`src/indexing/bm25_index.py`)
+- `ChromaVectorStore`: Dense semantic vector embedding storage and retrieval (`src/indexing/vector_store.py`)
+- `HybridSearchEngine`: Orchestrates dense + BM25 retrieval, `ReciprocalRankFusion`, and optional cross-encoder reranking (`src/retrieval/hybrid_search.py`)
 
-Security controls (input validation, prompt-injection detection, sandboxed generation) live in `src/security/`; see [SECURITY.md](SECURITY.md) and [docs/security-audit-2026-12-26.md](docs/security-audit-2026-12-26.md).
+## Security
+
+Highlights (full policy in [SECURITY.md](SECURITY.md)):
+
+- **Embedded-only vector store**: ChromaDB runs in-process via `PersistentClient`; this project never exposes it as an HTTP server.
+- **Dependency hygiene**: upstream `orjson` is excluded in favor of the patched `meteorjson` fork (see Quickstart), with weekly `pip-audit`, Bandit, and secret scanning in CI.
+- **Input and generation defenses**: validation, prompt-injection detection, and sandboxed generation (`src/security/`, `src/generation/`).
+
+See [SECURITY.md](SECURITY.md), the [dependency playbook](docs/dependency-playbook.md), and [docs/security-audit-2026-12-26.md](docs/security-audit-2026-12-26.md).
 
 ---
 
@@ -22,7 +30,7 @@ Security controls (input validation, prompt-injection detection, sandboxed gener
 
 ```bash
 pip install -e ".[dev]"
-pip uninstall orjson   # dormant upstream copy pip leaves behind; this project uses the patched meteorjson fork — see SECURITY.md
+pip uninstall orjson   # dormant upstream copy pip leaves behind; this project uses the patched meteorjson fork (see SECURITY.md)
 ```
 
 With [uv](https://docs.astral.sh/uv/) you can instead install the fully locked dependency tree (upstream `orjson` is excluded automatically):
@@ -51,7 +59,15 @@ for hit in engine.search("How does TLS 1.3 achieve forward secrecy?"):
     print(hit.document.metadata, hit.document.content[:80])
 ```
 
-LLM generation additionally requires `OPENAI_API_KEY` in the environment — see `.env.example` for the expected variables (export it in your shell or secret manager; never commit a real `.env`).
+Example output (first BM25 hit for this query; hybrid search returns the same metadata and content shape):
+
+```text
+{'rfc_number': 8446, 'section_number': '2.2', 'block_type': 'prose'} Section 2.2. Resumption and Pre-Shared Key (PSK)
+
+Although TLS PSKs can be estab
+```
+
+LLM generation additionally requires `OPENAI_API_KEY` in the environment: see `.env.example` for the expected variables (export it in your shell or secret manager; never commit a real `.env`).
 
 ## Testing & Quality Gates
 
@@ -67,15 +83,28 @@ Windows contributors can use `.\run.ps1 test|lint|format|typecheck|check` instea
 
 ---
 
+## Evaluation
+
+The repository ships a small golden set (`data/evaluation_set.json`, 5 samples) covering both bundled RFCs. The harness scores dense-only, BM25-only, hybrid RRF, and hybrid-plus-reranker retrieval on Recall@5, MRR, and keyword coverage:
+
+```bash
+python -m evaluation.run_eval        # needs an existing index first (see Quickstart); downloads models on first run
+python -m evaluation.run_indent_ab   # A/B the chunker code_min_indent threshold (default 3,4), isolated index per threshold
+```
+
+Treat the 5-sample results as a sanity check, not a benchmark. The threshold sweep and the maintainer-run A/B behind the current `code_min_indent = 4` default are documented in [docs/qa-check-2026-12-26.md](docs/qa-check-2026-12-26.md) (follow-up 5).
+
+---
+
 ## Future Work
 
-The pipeline is complete for its current scope (indexing and hybrid search over the bundled RFC 8446 and RFC 9110 texts in `data/source/`). The following are optional directions for new work, not outstanding fixes — no dates are committed to them:
+The pipeline is complete for its current scope (indexing and hybrid search over the bundled RFC 8446 and RFC 9110 texts in `data/source/`). The following are optional directions for new work, not outstanding fixes. No dates are committed to them:
 
-- **User interface** — a small web UI or CLI demo over `HybridSearchEngine` so users can search and inspect retrieved sections (with metadata/provenance) without writing Python.
-- **Larger corpus** — expand beyond the two bundled RFCs: harvest more plain-text RFCs into `data/source/`, and consider additional input formats (only `.txt` is supported today).
-- **Search features** — e.g. metadata filters (RFC number, section), query rewriting/expansion, and tuning of fusion/reranking weights, validated with `evaluation/run_eval.py` before adopting defaults. (The chunker's `code_min_indent` threshold is already configurable for exactly this kind of A/B experiment — see `docs/qa-check-2026-12-26.md`.)
+- **User interface**: a small web UI or CLI demo over `HybridSearchEngine` so users can search and inspect retrieved sections (with metadata/provenance) without writing Python.
+- **Larger corpus**: expand beyond the two bundled RFCs: harvest more plain-text RFCs into `data/source/`, and consider additional input formats (only `.txt` is supported today).
+- **Search features**: e.g. metadata filters (RFC number, section), query rewriting/expansion, and tuning of fusion/reranking weights, validated with the evaluation harness (`evaluation/run_eval.py`, `evaluation/run_indent_ab.py`) before adopting defaults. (The chunker's `code_min_indent` threshold is already configurable for exactly this kind of A/B experiment; see `docs/qa-check-2026-12-26.md` and the Evaluation section above.)
 
-Date-bound maintenance items — the `meteorjson` successor decision before 2027-05-31 and watching the weekly `pip-audit` for a patched ChromaDB — are tracked in [SECURITY.md](SECURITY.md), which is the single source of truth for them.
+Date-bound maintenance items (the `meteorjson` successor decision before 2027-05-31 and watching the weekly `pip-audit` for a patched ChromaDB) are tracked in [SECURITY.md](SECURITY.md), which is the single source of truth for them; execution steps live in the [dependency playbook](docs/dependency-playbook.md).
 
 ---
 
