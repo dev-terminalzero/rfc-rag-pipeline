@@ -115,11 +115,14 @@ class BM25Index:
         query_tokens = self._tokenize(query)
         scores = self._bm25.get_scores(query_tokens)
 
-        # Get top-k indices by score
-        top_indices = scores.argsort()[-top_k:][::-1]
+        # Rank by score descending; ties broken by insertion (doc) order.
+        # The previous `argsort()[-top_k:][::-1]` used numpy's unstable
+        # quicksort and reversed tie order, so equal-scoring documents
+        # ranked inconsistently with their index order.
+        order = sorted(range(len(scores)), key=lambda i: (-float(scores[i]), i))
 
         results: list[tuple[str, str, dict[str, object], float]] = []
-        for idx in top_indices:
+        for idx in order[:top_k]:
             if scores[idx] > 0:
                 doc_id = self._doc_ids[idx]
                 content, metadata = self._doc_map[doc_id]

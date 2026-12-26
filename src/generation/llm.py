@@ -30,7 +30,18 @@ class GeneratedAnswer:
 
 
 class LLMGenerator:
-    """Grounded generation client enforcing sandbox constraints."""
+    """Grounded generation client enforcing sandbox constraints.
+
+    FAILURE CONTRACT (deliberate, do not "fix" one half without the other):
+    - Missing ``OPENAI_API_KEY``: ``RuntimeError`` propagates. A missing
+      key is an operator/deployment error — never papered over with a
+      placeholder key or a silent fallback. Callers such as
+      ``PipelineSecurityGuard`` audit this distinctly
+      (``LLM_NOT_CONFIGURED``) while still failing closed for the user.
+    - API errors / empty completions: degrade to extractive fallback
+      synthesis from the retrieved context. The fallback still passes
+      through sandbox output validation, so degraded != unguarded.
+    """
 
     def __init__(self, config: GenerationConfig | None = None) -> None:
         self.config = config or GenerationConfig()
