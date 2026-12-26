@@ -68,6 +68,11 @@ class IngestionConfig:
     strip_boilerplate: bool = True
     strip_references: bool = False  # Retain normative references for citation grounding
     preserve_code_blocks: bool = True
+    # Code/figure sections are preserved whole only up to this multiple of
+    # max_chunk_tokens; beyond it they are split like prose. Previously
+    # preserve meant *never* split, producing mega-chunks whose embeddings
+    # are silently truncated by the model.
+    code_ceiling_multiplier: int = 4
 
     def __post_init__(self) -> None:
         _require_positive_int("max_chunk_tokens", self.max_chunk_tokens)
@@ -81,6 +86,7 @@ class IngestionConfig:
                 f"got overlap={self.chunk_overlap_tokens!r}, "
                 f"max_chunk_tokens={self.max_chunk_tokens!r}"
             )
+        _require_positive_int("code_ceiling_multiplier", self.code_ceiling_multiplier)
         object.__setattr__(self, "source_dir", Path(self.source_dir))
         object.__setattr__(
             self, "supported_extensions", normalize_extensions(self.supported_extensions)

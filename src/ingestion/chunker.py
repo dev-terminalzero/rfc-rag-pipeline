@@ -128,6 +128,7 @@ class RFCStructuralChunker:
         strip_boilerplate: bool = True,
         strip_references: bool = False,
         preserve_code_blocks: bool = True,
+        code_ceiling_multiplier: int = 4,
         token_counter: TokenCounter | None = None,
     ) -> None:
         if (
@@ -146,6 +147,13 @@ class RFCStructuralChunker:
         self.chunk_overlap_tokens = chunk_overlap_tokens
         self.strip_boilerplate = strip_boilerplate
         self.strip_references = strip_references
+        if (
+            not isinstance(code_ceiling_multiplier, int)
+            or isinstance(code_ceiling_multiplier, bool)
+            or code_ceiling_multiplier < 1
+        ):
+            raise ValueError("code_ceiling_multiplier must be a positive integer")
+        self.code_ceiling_multiplier = code_ceiling_multiplier
         self.preserve_code_blocks = preserve_code_blocks
         self.token_counter = token_counter or ApproximateTokenCounter()
 
@@ -270,15 +278,42 @@ class RFCStructuralChunker:
         out.extend(blocks)
         return out
 
+    @staticmethod
+    def _normalize_title(title: str) -> str:
+        return re.sub(r"\s+", " ", title.strip().lower()).rstrip(" .:")
+
+    @classmethod
+    def _title_matches(cls, normalized_title: str, phrases: frozenset[str]) -> bool:
+        """Match a section title against known boilerplate/reference phrases.
+
+        Exact match, or multi-word phrase prefix (e.g. "status of this memo"
+        in "Status of This Memo (RFC Editor Copy)"). Deliberately NOT raw
+        substring matching: that classified substantive real sections such
+        as RFC 9110's "4.1 URI References" as REFERENCE and
+        "6 Message Abstraction" as ABSTRACT, and would silently DROP them
+        under strip_references=True. Single-word phrases ("references",
+        "contributors") therefore match only as the whole title.
+        """
+        for phrase in phrases:
+            if normalized_title == phrase:
+                return True
+            if (
+                " " in phrase
+                and normalized_title.startswith(phrase)
+                and not normalized_title[len(phrase)].isalnum()
+            ):
+                return True
+        return False
+
     def _classify_blocks(self, sections: list[Section]) -> list[Section]:
         """Phase 2: Categorize content blocks by structural role."""
         for section in sections:
-            title_lower = section.title.lower().strip()
-            if any(bt in title_lower for bt in self._BOILERPLATE_TITLES):
+            title = self._normalize_title(section.title)
+            if self._title_matches(title, self._BOILERPLATE_TITLES):
                 section.block_type = BlockType.BOILERPLATE
-            elif any(rt in title_lower for rt in self._REFERENCE_TITLES):
+            elif self._title_matches(title, self._REFERENCE_TITLES):
                 section.block_type = BlockType.REFERENCE
-            elif "abstract" in title_lower:
+            elif self._title_matches(title, frozenset({"abstract"})):
                 section.block_type = BlockType.ABSTRACT
             elif self._is_code_heavy(section.body):
                 section.block_type = BlockType.CODE
@@ -335,9 +370,17 @@ class RFCStructuralChunker:
 
         for section in sections:
             tokens = self.token_counter.count(section.full_text)
-            if tokens <= self.max_chunk_tokens or (
-                self.preserve_code_blocks and section.block_type == BlockType.CODE
-            ):
+            # Code/figure blocks are preserved whole only up to a hard
+            # ceiling (multiplier x max_chunk_tokens). Beyond it they are
+            # split like prose: previously preserve meant NEVER split, so
+            # one huge listing became a mega-chunk whose embedding the
+            # model silently truncates.
+            preserved_code = (
+                self.preserve_code_blocks
+                and section.block_type == BlockType.CODE
+                and tokens <= self.max_chunk_tokens * self.code_ceiling_multiplier
+            )
+            if tokens <= self.max_chunk_tokens or preserved_code:
                 raw_chunks.append(
                     {
                         "content": section.full_text,
@@ -363,7 +406,11 @@ class RFCStructuralChunker:
                         raw_chunks.append(self._build_sub_chunk(header, current_paras, section))
                         current_paras = []
                         current_tokens = header_tokens
-                    raw_chunks.append(self._build_sub_chunk(header, [para], section))
+                    # Paragraph larger than a whole chunk: split it by
+                    # lines instead of emitting one oversized chunk
+                    # (which embedding models silently truncate).
+                    for line_group in self._split_oversized_paragraph(para, header_tokens):
+                        raw_chunks.append(self._build_sub_chunk(header, [line_group], section))
                     continue
 
                 if current_tokens + p_tokens > self.max_chunk_tokens:
@@ -378,6 +425,29 @@ class RFCStructuralChunker:
             if current_paras:
                 raw_chunks.append(self._build_sub_chunk(header, current_paras, section))
         return raw_chunks
+
+    def _split_oversized_paragraph(self, paragraph: str, header_tokens: int) -> list[str]:
+        """Split a paragraph that exceeds the chunk budget into line groups.
+
+        Lines are accumulated until the next line would exceed
+        ``max_chunk_tokens`` (header accounted). A single line longer than
+        the whole budget is emitted alone — it cannot be split further
+        without breaking the line (e.g. a minified code line).
+        """
+        groups: list[str] = []
+        current: list[str] = []
+        current_tokens = header_tokens
+        for line in paragraph.split("\n"):
+            line_tokens = self.token_counter.count(line)
+            if current and current_tokens + line_tokens > self.max_chunk_tokens:
+                groups.append("\n".join(current))
+                current = []
+                current_tokens = header_tokens
+            current.append(line)
+            current_tokens += line_tokens
+        if current:
+            groups.append("\n".join(current))
+        return groups
 
     def _build_sub_chunk(
         self, header: str, paragraphs: list[str], section: Section
