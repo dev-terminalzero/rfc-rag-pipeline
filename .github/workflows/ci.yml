@@ -75,5 +75,11 @@ jobs:
     - name: Mypy strict type check
       run: python -m mypy src/
 
-    - name: Run Pytest Test Suite (with coverage report)
-      run: python -m pytest tests/ -v --cov=src --cov=evaluation --cov-report=term-missing
+    # Coverage floor: 85% (ratchet — raise as gaps close). Baseline when
+    # introduced (2026-12-26): 88% local subset / similar full-suite, after
+    # mock-based tests lifted embedder/reranker/vector_store/hybrid to
+    # 97-100%. Pre-mock baseline was 80-83%, so 85% would have caught the
+    # previously-uncovered model-code paths regressing further. Remaining
+    # drag: evaluation/run_eval.py (CLI harness), chunker/loader edges.
+    - name: Run Pytest Test Suite (with coverage report + floor)
+      run: python -m pytest tests/ -v --cov=src --cov=evaluation --cov-report=term-missing --cov-fail-under=85
